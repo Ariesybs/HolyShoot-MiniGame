@@ -16,24 +16,22 @@ function extend(changes) {
 }
 const loadout = (...slots) => ({ slots: slots.concat([null, null, null, null]).slice(0, 4), passives: [] })
 
-test('新卡只需配置：前 stack 级按级累加效果，之后只加伤害；获得时的治疗只结算一次', () => {
+test('新卡只需配置：武器使用当前等级的完整参数；获得时的治疗只结算一次', () => {
   const source = extend({
-    name: '共鸣', maxLevel: 3, stack: 2, description: '伤害 +{0.amount}，恢复 {1.amount}',
+    name: '共鸣', maxLevel: 3, description: '伤害 +{0.amount}，恢复 {1.amount}',
     effects: [
-      { id: 'damage', params: { amount: [1, 3] } },
+      { id: 'damage', params: { amount: [1, 3, 4] } },
       { id: 'heal', params: { amount: 1 } }
     ]
   })
   assert.equal(cardLevel(9001, 2, source).description, '伤害 +3，恢复 1')
-  assert.equal(cardLevel(9001, 3, source), null)
-  assert.equal(levelText(9001, 3, source), '武器伤害 +20%')
-  // 基础伤害 2：1 级 +1；2 级再 +3 并获得 20% 等级加成（向上取整）；3 级只加成。
+  assert.equal(levelText(9001, 3, source), '伤害 +4，恢复 1')
   const damage = level => compileDeck(loadout(null, { id: 9001, level }), source).spells[0].stats.damage
-  assert.deepEqual([1, 2, 3].map(damage), [3, 8, 9])
+  assert.deepEqual([1, 2, 3].map(damage), [3, 5, 6])
   const s = create(42)
   s.players[0].hp = 1
   for (let i = 0; i < 3; i++) acquireCard(s, 9001, source)
-  assert.equal(s.players[0].hp, 3)
+  assert.equal(s.players[0].hp, 4)
   assert.deepEqual(s.deck.slots[1], { id: 9001, level: 3 })
   // 满级后再获得不会越级，也不会重复治疗。
   const before = checksum(s)
@@ -59,8 +57,8 @@ test('同卡升级、同类替换回到 1 级，被动不占槽；移动、冷�
   step(s, [[127, 0, 127, 0, FIRE, 0]])
   assert.equal(p.x - x, 520)
   assert.equal(p.reload, 7)
-  // 分光 2 级：两级效果各加两道副弹（半伤），并获得一级伤害加成 2 → 3。
-  assert.deepEqual(s.shots.map(b => b.damage), [3, 1, 1, 1, 1])
+  // 分光 2 级：四道半伤副弹，主弹伤害不变。
+  assert.deepEqual(s.shots.map(b => b.damage), [2, 1, 1, 1, 1])
   assert.deepEqual(s.shots.map(b => Math.sign(b.vy)), [0, -1, 1, -1, 1])
   const shots = []
   fireSpell(s.deck.spells[0], p.aim, (aim, damage) => shots.push(damage))
@@ -109,19 +107,19 @@ test('非法配置在启动时被拒绝', () => {
   assert.throws(() => extend({ weight: -1 }), /权重/)
   assert.throws(() => extend({ maxLevel: 10 }), /等级上限/)
   assert.throws(() => extend({ stack: 6 }), /stack/)
-  assert.throws(() => extend({ type: 'passive' }), /被动卡不填/)
+  assert.throws(() => extend({ type: 'passive' }), /被动卡只能/)
   assert.throws(() => extend({ description: '{0.bad}' }), /描述引用/)
   assert.throws(() => extend({ effects: [{ id: 'notRegistered' }] }), /未知效果/)
   assert.throws(() => extend({ effects: [{ id: 'damage', params: { amount: 0.5 } }] }), /amount/)
   assert.throws(() => extend({
-    stack: 2, effects: [{ id: 'damage', params: { amount: [1] } }]
+    maxLevel: 2, effects: [{ id: 'damage', params: { amount: [1] } }]
   }), /等级数量/)
   assert.throws(() => extend({
     effects: [{ id: 'sideShots', params: { count: 3, damageRate: 5000 } }]
   }), /参数组合/)
   assert.throws(() => extend({ description: '双重', effects: [{ id: 'doubleCast', params: { damageRate: 5000 } }] }), /数量卡/)
   assert.throws(() => extend({
-    type: 'passive', stack: undefined, effects: [{ id: 'splash', params: { amount: 1 } }]
+    type: 'passive', description: '溅射', effects: [{ id: 'splash', params: { amount: 1 } }]
   }), /被动卡/)
   assert.throws(() => define('damage', { params: {} }), /重复/)
   assert.throws(() => define('badEvent', { params: {}, on: { land() {} } }), /未知事件/)
@@ -136,7 +134,7 @@ test('注册新效果即可与现有卡组合：自定义命中钩子、任意�
     params: { damageRate: 10000 },
     on: { tick(ctx, b, p) { if (b.age === 2) ctx.spawn(b, b, { x: b.vx, y: b.vy }, p.damageRate) } }
   })
-  const row = { rarity: 'rare', weight: 0, maxLevel: 1, stack: 1, tags: ['test'], icon: 'orb', color: '#ffffff', animation: 'shards' }
+  const row = { rarity: 'rare', weight: 0, maxLevel: 1, tags: ['test'], icon: 'orb', color: '#ffffff', animation: 'shards' }
   const source = compileCatalog([...definitions,
     { ...row, id: 9101, name: '标记', type: 'modifier', description: '标记', effects: [{ id: 'testMark', params: { amount: 3 } }] },
     { ...row, id: 9102, name: '四重', type: 'quantity', description: '四重', effects: [{ id: 'multiCast', params: { count: 4, damageRate: 5000 } }] },
@@ -167,7 +165,7 @@ test('配置指纹忽略卡面和配置行顺序，拒绝战斗参数不一致�
   const cosmetic = definitions.map(c => ({ ...c, color: '#111111', name: '测试' })).reverse()
   assert.equal(combatHash(compileCatalog(cosmetic)), CARD_HASH)
   const changed = JSON.parse(JSON.stringify(definitions))
-  changed.find(c => c.id === 1001).effects[0].params.amount++
+  changed.find(c => c.id === 1001).effects[0].params.damage[0]++
   const cardHash = combatHash(compileCatalog(changed))
   assert.notEqual(cardHash, CARD_HASH)
   assert.throws(() => start({ version: VERSION, slot: 0, count: 2, seed: 1, cardHash }), /配置不一致/)

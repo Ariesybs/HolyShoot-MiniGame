@@ -303,13 +303,16 @@ function drawArena(frame) {
   }
   sprite(ctx, library.hero, 74, 78)
   if (!frame) return
-  for (const [x, y, hp, hit, frozen, burn, infect, stunned] of frame.targets) {
+  for (const [x, y, hp, hit, frozen, burn, infect, stunned, maxHp] of frame.targets) {
     if (hp <= 0) continue
     ctx.globalAlpha = hit ? 0.65 : 1
     sprite(ctx, library.dummy, x, y)
     ctx.globalAlpha = 1
     ctx.fillStyle = frozen ? '#93ddff' : '#ff8267'
-    ctx.fillRect(x - 7, y - 11, 14 * hp / 30, 1)
+    ctx.fillRect(x - 9, y - 12, 18 * hp / maxHp, 2)
+    ctx.font = 'bold 7px monospace'
+    ctx.textAlign = 'center'
+    ctx.fillText(hp, x, y - 14)
     if (burn) sprite(ctx, cards.get(1601).pixels, x - 9, y - 5)
     if (infect) sprite(ctx, cards.get(1602).pixels, x + 9, y - 5)
     if (stunned) sprite(ctx, cards.get(1604).pixels, x, y - 4)
@@ -333,11 +336,11 @@ function drawArena(frame) {
     ctx.fillStyle = '#fff8e5'
     ctx.fillRect(x - 1, y - 1, 2, 2)
   }
-  ctx.font = 'bold 10px monospace'
+  ctx.font = 'bold 12px monospace'
   ctx.fillStyle = '#fff8e5'
   for (const [x, y, amount, age] of frame.floats) {
     ctx.globalAlpha = 1 - age / 26
-    ctx.fillText(amount, x, y - 15 - age)
+    ctx.fillText(amount, x, y - 22 - age)
   }
   ctx.globalAlpha = 1
 }

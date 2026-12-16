@@ -20,47 +20,34 @@ function apply(spell, cmd) {
   if (!def.listens) return
   const i = def.stack ? -1 : spell.hooks.findIndex(hook => hook.id === cmd.id)
   if (i < 0) spell.hooks.push(cmd)
+  else if (def.merge) spell.hooks[i] = { ...cmd, params: def.merge(spell.hooks[i].params, cmd.params) }
   else spell.hooks[i] = cmd
 }
 
-// 第 1～min(level, stack) 级的效果依次生效。
-function eachLevel(id, level, source, fn) {
-  const { stack } = source.cards[id]
-  for (let l = 1; l <= Math.min(level, stack); l++) fn(cardLevel(id, l, source).commands)
-}
-
+// 被动逐级累加，武器只装配当前等级的完整参数，避免重复注册发射与命中效果。
 function compileDeck(loadout = emptyLoadout(), source = catalog) {
   const levels = {}
   const { moveSpeed, ...stats } = rules.base
   const buffs = { moveSpeed }
   for (const { id, level } of loadout.passives) {
     levels[id] = level
-    eachLevel(id, level, source, commands => build(commands.spell, buffs))
+    for (let l = 1; l <= level; l++) build(cardLevel(id, l, source).commands.spell, buffs)
   }
   const spell = { base: 0, stats: { ...stats }, fire: [], hooks: [] }
   let copies = 1
   let rate = 10000
-  let bonus = 0
   for (const entry of loadout.slots) {
     if (!entry) continue
     const { id, level } = entry
     levels[id] = level
-    bonus += level - 1
     if (source.cards[id].type === 'base') spell.base = id
-    eachLevel(id, level, source, commands => {
-      for (const cmd of commands.spell) {
-        const count = multicastOf(cmd)
-        if (count > 1) {
-          copies = count
-          rate = cmd.params.damageRate || 10000
-        } else apply(spell, cmd)
-      }
-    })
-  }
-  // 技能等级的伤害加成在全部效果之后结算，向上取整，基础伤害很低时每次升级也有成长。
-  if (bonus) {
-    const boosted = Math.floor((spell.stats.damage * (10000 + rules.levelPower * bonus) + 9999) / 10000)
-    spell.stats.damage = Math.min(1000000, boosted)
+    for (const cmd of cardLevel(id, level, source).commands.spell) {
+      const count = multicastOf(cmd)
+      if (count > 1) {
+        copies = count
+        rate = cmd.params.damageRate || 10000
+      } else apply(spell, cmd)
+    }
   }
   const spells = [spell]
   for (let i = 1; i < copies; i++) {
@@ -111,7 +98,7 @@ function lose(deck, id, source = catalog) {
 
 function grantLevel(state, id, level, source) {
   const entry = cardLevel(id, level, source)
-  if (entry) acquire(entry.commands.acquire, state.players)
+  acquire(entry.commands.acquire, state.players)
 }
 
 function equip(state, deck) {

@@ -1,7 +1,7 @@
 const { UNIT } = require('./core/fixed')
 const { WIDTH, HEIGHT } = require('./core/dungeon')
 const { MAX_DUMMIES } = require('./core/practice')
-const { FLOAT_FRAMES } = require('./core/hits')
+const { FLOAT_FRAMES, points } = require('./core/hits')
 const { GOLD, ICE, PAPER, INK, text, box, sprite } = require('./art')
 const { drawCardBar } = require('./cardBar')
 const ScreenShake = require('./screenShake')
@@ -25,9 +25,9 @@ function damagePose(f, age) {
   // 二次贝塞尔：先快速向上弹出，在最高点减速后轻落。
   const lift = f.crit ? 38 : 26
   const arc = 2 * (1 - age) * age * 1.55 + age * age * 0.76
-  const side = f.lane * (8 + (f.crit ? 18 : 12) * age)
+  const side = f.lane * (11 + (f.crit ? 18 : 12) * age)
   const x = f.x / UNIT + side
-  const y = f.y / UNIT - (f.crit ? 18 : 14) - lift * arc
+  const y = f.y / UNIT - (f.crit ? 32 : 27) - lift * arc
   // 入场冲到峰值后缓动回弹，最后收缩淡出。
   const peak = f.crit ? 1.58 : 1.24
   const pop = age < 0.1
@@ -44,13 +44,21 @@ function damageNumbers(c, s, alpha) {
   for (const f of s.floats) {
     const age = (s.frame + alpha - f.frame) / FLOAT_FRAMES
     const pose = damagePose(f, age)
-    const size = f.crit ? 16 : 10
+    const size = f.crit ? 18 : 12
     const label = String(f.amount)
     c.save()
-    c.translate(pose.x, pose.y)
+    const margin = Math.ceil(label.length * size * 0.32 * pose.scale)
+    c.translate(Math.max(margin, Math.min(WIDTH - margin, pose.x)), Math.max(4, pose.y))
     c.scale(pose.scale, pose.scale)
     c.globalAlpha = pose.opacity
-    text(c, label, 1, 1, size, INK, 'center', true)
+    // 深色描边让浅色数字在爆炸和光束上仍然清晰。
+    c.font = 'bold ' + size + 'px sans-serif'
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.lineJoin = 'round'
+    c.strokeStyle = INK
+    c.lineWidth = f.crit ? 3 : 2
+    c.strokeText(label, 0, 0)
     if (f.crit) text(c, label, 0, 1, size, '#a93c28', 'center', true)
     text(c, label, 0, 0, size, f.crit ? GOLD : PAPER, 'center', true)
     c.restore()
@@ -80,7 +88,7 @@ function practiceHud(view, app) {
   } else {
     view.button('presets', '牌组', 4, 103, 44, false, 22)
     sprite(c, 'heart', 14, 137)
-    text(c, `${p.hp}/${p.maxHp}`, 34, 137, 9, PAPER)
+    text(c, `${points(p.hp)}/${points(p.maxHp)}`, 36, 137, 8, PAPER)
     if (p.shield) {
       sprite(c, 'shield', 15, 148, 1, '#89caff')
       text(c, String(p.shield), 32, 148, 8, ICE)

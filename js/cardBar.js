@@ -3,14 +3,11 @@ const { coinText } = require('./core/coins')
 const types = require('./config/cardTypes')
 const { INK, GOLD, PAPER, text, box, sprite, panel } = require('./art')
 
-const muted = '#8f84a3'
-const SLOT_W = 48
-const STRIDE = 52
-const LEFT = 200 - (STRIDE * SLOT_TYPES.length - (STRIDE - SLOT_W)) / 2
-const TOP = 203
-const HEIGHT = 19
-
-const slotX = i => LEFT + i * STRIDE
+const SLOT_W = 22
+const STRIDE = 26
+const TOP = 205
+const HEIGHT = 16
+const slotX = i => 200 + (i - SLOT_TYPES.length / 2) * STRIDE + (STRIDE - SLOT_W) / 2
 
 // 升级价格与是否付得起；练习场免费。
 function price(app, entry) {
@@ -30,7 +27,7 @@ function tooltip(view, app, index, x) {
   const width = 236
   const left = Math.max(56, Math.min(344 - width, x - width / 2))
   const { cost, label, ok } = price(app, entry)
-  const y = TOP - 47
+  const y = TOP - 49
   panel(c, left, y, width, 42, '#19172ef7', color)
   text(c, `${name}  Lv.${level}`, left + 8, y + 10, 10, color, 'left', true)
   text(c, types[type].label, left + 172, y + 10, 8, types[type].color, 'right')
@@ -45,22 +42,15 @@ function tooltip(view, app, index, x) {
 function slotPanel(view, app, i, active) {
   const c = view.c
   const entry = app.state.deck.slots[i]
-  const type = types[SLOT_TYPES[i]]
   const x = slotX(i)
   if (!entry) {
-    panel(c, x, TOP, SLOT_W, HEIGHT, '#151326d0', '#3e3650')
-    text(c, type.label + '槽', x + SLOT_W / 2, TOP + 9, 7, '#5d5470')
+    panel(c, x, TOP, SLOT_W, HEIGHT, '#151326aa', '#3e3650')
     return
   }
   const card = catalog.cards[entry.id]
-  panel(c, x, TOP, SLOT_W, HEIGHT, active ? '#49405c' : '#221e36', active ? GOLD : type.color)
-  box(c, x + 2, TOP + HEIGHT - 2, SLOT_W - 4, 1, card.color)
-  sprite(c, card.icon, x + 7, TOP + 9, 1, card.color)
-  text(c, card.name, x + 14, TOP + 5, 7, PAPER, 'left', true)
-  const { label, ok, cost } = price(app, entry)
-  text(c, 'Lv' + entry.level, x + 14, TOP + 13, 6, GOLD, 'left', true)
-  text(c, label, x + SLOT_W - 3, TOP + 13, 6, !cost ? GOLD : ok ? '#9ee6c4' : muted, 'right')
-  if (ok) box(c, x + SLOT_W - 3, TOP + 2, 1, 1, '#9ee6c4')
+  panel(c, x, TOP, SLOT_W, HEIGHT, active ? '#49405c' : '#221e36', active ? GOLD : '#645878')
+  sprite(c, card.icon, x + 7, TOP + 8, 1, card.color)
+  text(c, String(entry.level), x + 16, TOP + 9, 8, GOLD, 'center', true)
 }
 
 function drawCardBar(view, app, hint = '', color = '#b8acc9') {
@@ -71,7 +61,7 @@ function drawCardBar(view, app, hint = '', color = '#b8acc9') {
   for (let i = 0; i < SLOT_TYPES.length; i++) {
     slotPanel(view, app, i, tip && tip.slot === i)
     if (app.state.deck.slots[i]) {
-      view.buttons.push({ id: `slot:${i}`, x: slotX(i), y: TOP - 4, w: SLOT_W, h: HEIGHT + 6 })
+      view.buttons.push({ id: `slot:${i}`, x: slotX(i) - 2, y: TOP - 6, w: STRIDE - 1, h: 25 })
     }
   }
   if (tip) tooltip(view, app, tip.slot, slotX(tip.slot) + SLOT_W / 2)

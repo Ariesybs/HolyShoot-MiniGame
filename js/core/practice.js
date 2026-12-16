@@ -1,3 +1,4 @@
+const { points } = require('./hits')
 const { px, distance2 } = require('./fixed')
 const { WIDTH, HEIGHT, point } = require('./dungeon')
 const { catalog } = require('./card/catalog')
@@ -8,7 +9,7 @@ const MAX_DUMMIES = 12
 const CRIT_MODES = [5, 1, 0]
 
 function dummy(id, x, y) {
-  return { id, x, y, homeX: x, homeY: y, type: 'dummy', hp: 30, maxHp: 30, hit: 0 }
+  return { id, x, y, homeX: x, homeY: y, type: 'dummy', hp: points(30), maxHp: points(30), hit: 0 }
 }
 
 function setupPractice(s, fps) {

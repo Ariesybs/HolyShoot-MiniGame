@@ -1,7 +1,8 @@
 const { createAdventure, starter, step, validInput } = require('./game')
 const { catalog } = require('./card/catalog')
 const enemies = require('../config/enemies')
-const VERSION = 12
+const { SPAWNS } = require('./dungeon')
+const VERSION = 15
 
 function checksum(state) {
   const text = JSON.stringify(state)
@@ -15,7 +16,7 @@ function checksum(state) {
 // 练习用的其他预设和名称不影响联机，开局武器牌序、玩家被动和怪物表均参与校验。
 function combatHash(source = catalog, initial = starter, roster = enemies) {
   return checksum({
-    ...source.combat, enemies: roster,
+    ...source.combat, enemies: roster, spawns: SPAWNS,
     starter: initial ? { slots: initial.slots, buffs: initial.buffs || [] } : null
   })
 }

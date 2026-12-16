@@ -1,3 +1,4 @@
+const { points } = require('../hits')
 const definitions = require('../../config/enemies')
 const { behaviors } = require('./behaviors')
 
@@ -68,7 +69,7 @@ const types = Object.keys(kinds).sort()
 // 敌人状态只含整数和类型名，行为与参数按类型查表。
 function createEnemy(type, pos, id, floor, delay, hpScale = 1) {
   const kind = kinds[type]
-  const hp = kind.hp[floor - 1] * hpScale
+  const hp = points(kind.hp[floor - 1]) * hpScale
   return {
     x: pos.x, y: pos.y, id, type, hp, maxHp: hp, hit: 0,
     cd: kind.floors[floor - 1].map(() => delay), busy: 0, phase: 1

@@ -1,3 +1,4 @@
+const { impacts, Trails } = require('./combatFx')
 const { UNIT } = require('./core/fixed')
 const { WIDTH, HEIGHT, FLOORS, DOORS, DIRS } = require('./core/dungeon')
 const { nearby, FPS, presets, starter } = require('./core/game')
@@ -7,13 +8,14 @@ const { INK, GOLD, ICE, PAPER, TEAM, sprite, box, text, panel, glow, titleScene,
 const { cardText, drawDraft } = require('./cards')
 const { drawBook, drawPresets } = require('./cardBook')
 const { drawCardBar, drawPassives } = require('./cardBar')
+const { points } = require('./core/hits')
 const { coinText } = require('./core/coins')
 const { catalog } = require('./core/card/catalog')
 const { damageNumbers, shakeOnCrit, practiceHud, placementGrid } = require('./practiceView')
 const rules = require('./config/cardRules')
 
 const muted = '#b8acc9'
-const loot = { spring: '泉水 · 全队恢复 2', portal: '进入下一层', exchange: `兑换金币 +${rules.draftExchangeGold}金` }
+const loot = { spring: `泉水 · 全队恢复 ${points(2)}`, portal: '进入下一层', exchange: `兑换金币 +${rules.draftExchangeGold}金` }
 const kinds = { start: '营地', vault: '秘藏', fight: '回廊', boss: '守门人' }
 const toPixel = n => Math.round(n / UNIT)
 const X = 56
@@ -178,13 +180,40 @@ function actors(c, s, room, local, t, view, now) {
     if (e.burn) sprite(c, 'burn', x - 8 * scale, y - 6 * scale - (t % 16 < 8 ? 1 : 0), 1, '#ff8446')
     if (e.infect) sprite(c, 'spore', x + 8 * scale, y - 6 * scale, 1, '#a5e760')
     if (e.stunUntil > s.frame) sprite(c, 'shock', x, y - 4, 1, '#78e5ff')
-    box(c, x - 6 * scale, y - 11 * scale, 12 * scale, 2, INK)
-    box(c, x - 6 * scale, y - 11 * scale, Math.ceil(12 * scale * e.hp / e.maxHp), 1, '#ff6a69')
+    const boss = kind && kind.boss
+    const width = boss ? 48 : 18
+    const left = Math.max(1, Math.min(WIDTH - width - 1, x - width / 2))
+    const top = Math.max(8, y - 12 * scale)
+    const ratio = Math.min(1, e.hp / (e.maxHp || e.hp))
+    box(c, left - 1, top - 1, width + 2, 4, INK)
+    box(c, left, top, width, 2, '#552638')
+    box(c, left, top, Math.ceil(width * ratio), 2, e.hit ? PAPER : '#ff5967')
+    const hp = boss ? e.hp + '/' + e.maxHp : String(e.hp)
+    text(c, hp, left + width / 2, top - 4, boss ? 8 : 7, INK, 'center', true)
+    text(c, hp, left + width / 2, top - 5, boss ? 8 : 7, boss ? GOLD : PAPER, 'center', true)
   }
   s.players.forEach((p, i) => {
     const { x, y } = view.playerPosition(s, i, now)
     // 整组按屏幕像素对齐，避免精灵内部取整丢掉帧间位移。
     const scale = view.pixelScale
+    // 受击反馈只记录在客户端，护盾抵消伤害时不显示扣血。
+    let health = view.health.get(p)
+    if (!health || health.room !== room) {
+      health = { room, hp: p.hp }
+      view.health.set(p, health)
+    }
+    if (p.hp < health.hp && p.hit) {
+      health.loss = points(health.hp - p.hp)
+      health.frame = s.frame
+    }
+    health.hp = p.hp
+    const age = s.frame - health.frame
+    if (age < 18) {
+      const label = '-' + health.loss
+      const yy = Math.max(5, toPixel(y) - 23 - age)
+      text(c, label, toPixel(x), yy + 1, 12, INK, 'center', true)
+      text(c, label, toPixel(x), yy, 12, '#ff5967', 'center', true)
+    }
     c.save()
     c.translate(Math.round(x * scale / UNIT) / scale, Math.round(y * scale / UNIT) / scale)
     shadow(c, 0, 6)
@@ -216,7 +245,7 @@ function actors(c, s, room, local, t, view, now) {
       box(c, -3, -16, 6, 2, ICE)
       box(c, -1, -14, 2, 2, ICE)
       drawPassives(c, s.deck)
-    } else text(c, `P${i + 1}  ${p.hp}`, 0, -15, 7, TEAM[i])
+    } else text(c, `P${i + 1}  ${points(p.hp)}`, 0, -15, 7, TEAM[i])
     c.restore()
   })
   for (const fx of s.traces) {
@@ -237,7 +266,7 @@ function actors(c, s, room, local, t, view, now) {
     } else {
       c.strokeStyle = fx.kind === 'arc' ? GOLD : fx.kind === 'shock' ? '#78e5ff' :
         fx.kind === 'infect' ? '#a5e760' : '#ff85be'
-      c.lineWidth = 2
+      c.lineWidth = fx.kind === 'beam' ? 1 + 2 * fx.radius : 2
       c.moveTo(toPixel(fx.x), toPixel(fx.y))
       if (fx.kind === 'shock') {
         c.lineTo(toPixel((2 * fx.x + fx.endX) / 3) - 3, toPixel((2 * fx.y + fx.endY) / 3))
@@ -258,11 +287,13 @@ function actors(c, s, room, local, t, view, now) {
     const x = Math.round(pos.x * scale / UNIT) / scale
     const y = Math.round(pos.y * scale / UNIT) / scale
     // 只按物理像素取整，避免 box 再取整到逻辑像素。
+    const tint = b.hostile ? '#ff435e' : b.child ? '#cc94ff' : color
+    view.trails.draw(c, b, x, y, tint)
     const r = 2 + (b.radius || 0)
     c.fillStyle = INK
     c.fillRect(x - r, y - r - 1, r * 2 + 1, r * 2 + 3)
     c.fillRect(x - r - 1, y - r, r * 2 + 3, r * 2 + 1)
-    c.fillStyle = b.hostile ? '#ff435e' : b.child ? '#cc94ff' : color
+    c.fillStyle = tint
     c.fillRect(x - r, y - r, r * 2 + 1, r * 2 + 1)
     c.fillStyle = b.hostile ? '#ffce8c' : stats.gravity ? INK : PAPER
     c.fillRect(x - 1, y - 1, 3, 3)
@@ -288,6 +319,8 @@ function pad(c, pos, r, label, color, stick) {
 
 class Render {
   constructor() {
+    this.trails = new Trails()
+    this.health = new WeakMap()
     this.screen = wx.createCanvas()
     this.cache = wx.createCanvas()
     this.resize()
@@ -319,6 +352,7 @@ class Render {
   }
 
   captureMotion(s, now) {
+    this.trails.capture(s.shots)
     // 按对象跟踪，命中后数组下标会变。提前到帧时从当前显示位置继续。
     const shots = this.motion ? this.motion.shots : new WeakMap()
     for (const b of s.shots) shots.set(b, this.shotPosition(s, b, now))
@@ -382,6 +416,12 @@ class Render {
     c.drawImage(this.cache, -m, 0)
   }
 
+  audioButtons(app, x, y) {
+    if (!app.audio) return
+    this.button('music', app.audio.music ? '音乐 开' : '音乐 关', x, y, 59, false, 19)
+    this.button('sfx', app.audio.sfx ? '音效 开' : '音效 关', x + 65, y, 59, false, 19)
+  }
+
   menu(app, t) {
     const c = this.c
     this.background()
@@ -398,6 +438,7 @@ class Render {
     glow(c, 253, 126, 36, '#ff7232aa')
     sprite(c, 'gem', 253, 126 + (t % 40 < 20 ? 0 : 2), 2)
     if (app.page === 'title') {
+      this.audioButtons(app, 234, 46)
       sprite(c, 'gem', 44, 38)
       text(c, 'H O L Y   S H O O T', 55, 38, 9, GOLD, 'left', true)
       text(c, '烬火地牢', 39, 70, 37, '#a83e47', 'left', true)
@@ -465,7 +506,10 @@ class Render {
     doors(c, s, room)
     actors(c, s, room, app.slot, t, this, now)
     if (app.placing) placementGrid(c, s)
-    else damageNumbers(c, s, alpha)
+    else {
+      impacts(c, s, alpha)
+      damageNumbers(c, s, alpha)
+    }
     c.restore()
     if (s.draft && !app.paused) return drawDraft(this, app, now)
     if (s.practice && !app.paused) {
@@ -483,13 +527,14 @@ class Render {
     box(c, 21, 10, 3, 10, muted)
     text(c, 'P' + (app.slot + 1), 48, 11, 9, TEAM[app.slot])
     sprite(c, 'heart', 64, 11)
-    text(c, `${p.hp}/${p.maxHp}`, 72, 11, 10, PAPER, 'left', true)
+    text(c, `${points(p.hp)}/${points(p.maxHp)}`, 72, 11, p.maxHp >= 10 ? 8 : 10, PAPER, 'left', true)
     if (p.shield) {
       sprite(c, 'shield', 111, 11, 1, '#82ceff')
       text(c, String(p.shield), 120, 11, 9, '#82ceff')
     }
-    text(c, `第 ${s.floor} / ${FLOORS} 层   ·   ${kinds[room.kind]}`, 200, 11, 10, GOLD, 'center', true)
-    text(c, room.clear ? '已清场' : `剩余 ${room.enemies.length}`, 292, 11, 9, room.clear ? ICE : '#ff876b')
+    const area = room.pending ? `待出 ${room.pending}` : kinds[room.kind]
+    text(c, `第 ${s.floor} / ${FLOORS} 层   ·   ${area}`, 200, 11, 10, GOLD, 'center', true)
+    text(c, room.clear ? '已清场' : `场上 ${room.enemies.length}`, 292, 11, 9, room.clear ? ICE : '#ff876b')
     sprite(c, 'coin', 330, 11, 1, GOLD)
     text(c, coinText(p.coins), 337, 11, 9, GOLD, 'left', true)
     pad(c, pads.move, 23, '移动', muted, app.move && app.move.axis)
@@ -516,13 +561,14 @@ class Render {
     drawCardBar(this, app, hint, item ? GOLD : muted)
     if (!app.paused && s.status === 'playing') return
     box(c, 0, 0, 400, 224, '#100f20b8')
-    panel(c, 86, 49, 228, 126, '#1f1d33', '#856386')
+    panel(c, 86, 40, 228, 150, '#1f1d33', '#856386')
     const ongoing = s.status === 'playing'
     text(c, ongoing ? (app.net ? '联机对局仍在继续' : '已暂停') :
       s.status === 'won' ? '突破地牢' : '余烬熄灭', 200, 78, 15, GOLD, 'center', true)
     text(c, app.net ? '返回大厅会结束全队本局' :
       `第 ${s.floor} 层   ·   击败 ${s.kills}   ·   种子 ${s.seed}`, 200, 105, 9, muted)
     this.buttons = []
+    this.audioButtons(app, 138, 161)
     this.button('back', '返回大厅', 106, 127, 87)
     this.button(ongoing ? 'resume' : s.players.length > 1 ? 'create' : 'solo',
       ongoing ? '继续' : s.players.length > 1 ? '重新建房' : '再来一局', 207, 127, 87, true)

@@ -69,9 +69,9 @@ function trace(s, kind, from, to, radius = 0) {
   }
 }
 
-function damageEnemy(s, e, damage) {
+function damageEnemy(s, e, damage, direct) {
   if (e.hp <= 0) return false
-  damage = landHit(s, e, damage)
+  damage = landHit(s, e, damage, direct)
   if (s.practice) practiceHit(s, damage)
   e.hp -= damage
   e.hit = 3
@@ -132,8 +132,8 @@ function spawn(ctx, b, origin, aim, rate, exclude = 0) {
   })
 }
 
-function strike(ctx, b, e, damage) {
-  if (damageEnemy(ctx.s, e, damage)) dispatch(ctx, b, 'kill', e)
+function strike(ctx, b, e, damage, direct = false) {
+  if (damageEnemy(ctx.s, e, damage, direct)) dispatch(ctx, b, 'kill', e)
 }
 
 function advance(ctx, b) {
@@ -166,7 +166,7 @@ function advance(ctx, b) {
       if (b.hostile) hurt(t, b.damage)
       else {
         b.hitMask |= bit(t)
-        strike(ctx, b, t, b.damage)
+        strike(ctx, b, t, b.damage, true)
         dispatch(ctx, b, 'hit', t)
       }
       if (!b.pierce) return false
@@ -189,7 +189,7 @@ function advanceShots(s, room) {
   s.shots = s.shots.filter(b => {
     const start = b.ray && { x: b.x, y: b.y }
     const alive = advance(ctx, b)
-    if (b.ray) trace(s, 'beam', start, b)
+    if (b.ray) trace(s, 'beam', start, b, b.radius)
     if (alive) return true
     if (!b.hostile) dispatch(ctx, b, 'expire')
     return false

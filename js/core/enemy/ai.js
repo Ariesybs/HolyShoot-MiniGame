@@ -102,6 +102,9 @@ function updateEnemies(s, room) {
       }
     }
     room.enemies = room.enemies.filter(e => e.hp > 0)
+    // 补怪和召唤会复用空闲编号，飞行中的弹丸只保留对存活敌人的命中记录。
+    const alive = room.enemies.reduce((mask, e) => mask | (1 << e.id), 0)
+    for (const shot of s.shots) if (shot.hitMask) shot.hitMask &= alive
   }
   s.hazards = s.hazards.filter(h => {
     if (s.frame < h.at) return true

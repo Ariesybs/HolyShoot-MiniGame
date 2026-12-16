@@ -25,7 +25,7 @@ const effects = {}
  * - build    (stats, params, spell)，编译期修改武器属性；被动卡作用于玩家属性，spell 为空
  * - fire     (ctx, params)，每次施法时追加发射，ctx.emit(dir, damage)
  * - on       { tick, hit, kill, bounce, expire } 弹丸事件钩子，按技能槽顺序执行
- * - stack    为 true 时每级各自执行钩子；默认合并，高等级的参数覆盖
+ * - stack    为 true 时同名钩子各自执行；默认合并，后者覆盖
  * - multicast  数字或 (params) => 数字：每次施法并排发射的弹丸数（数量槽）
  *
  * 触发卡在触发槽中以 on 钩子响应弹丸事件（如命中时追击、击杀时爆发）。
@@ -88,7 +88,10 @@ define('fasterFire', {
 })
 define('pierce', add('pierce', 10))
 define('bounce', add('bounce', 10))
-define('shotBoost', add('shotBoost', 10000))
+define('shotBoost', {
+  params: { percent: 200 },
+  build(stats, p) { stats.shotBoost = (stats.shotBoost || 0) + p.percent * 100 }
+})
 define('radius', add('radius', 6))
 
 // —— 玩家被动 ——
@@ -117,15 +120,42 @@ define('heal', {
 
 // —— 弹形 ——
 define('laser', {
-  params: {},
-  build(stats, p, spell) { if (spell) spell.ray = true }
+  params: { width: 31 },
+  build(stats, p, spell) {
+    if (spell) spell.ray = true
+    stats.radius = Math.floor(p.width / 2)
+  }
 })
+
+// 用整数方向保证联机一致。扇形两翼固定，新增弹道均匀插在中间。
+function fan(x, y, count, emit) {
+  const forward = 2 * Math.max(1, count - 1)
+  for (let i = 0; i < count; i++) {
+    const side = 2 * i - count + 1
+    emit({ x: forward * x - side * y, y: forward * y + side * x })
+  }
+}
+
+// 沿菱形四条边等距取方向，消失爆发再旋转 45 度。
+function radial(count, diagonal, emit) {
+  const axes = [directions[0], directions[2], directions[1], directions[3]]
+  for (let i = 0; i < count; i++) {
+    const side = Math.floor(4 * i / count)
+    const t = 4 * i % count
+    const a = axes[side]
+    const b = axes[(side + 1) % 4]
+    const x = a.x * (count - t) + b.x * t
+    const y = a.y * (count - t) + b.y * t
+    emit(diagonal ? { x: x - y, y: y + x } : { x, y })
+  }
+}
 
 // —— 发射样式 ——
 define('extraRound', {
-  params: { every: 30 },
+  params: { every: 30, count: 8 },
   fire(ctx, p) {
-    if (ctx.cast % p.every === 0) ctx.emit(ctx.aim, ctx.damage)
+    if (ctx.cast % p.every) return
+    for (let i = 0; i < p.count; i++) ctx.emit(ctx.aim, ctx.damage)
   }
 })
 define('sideShots', {
@@ -144,14 +174,16 @@ define('sideShots', {
   }
 })
 define('mirrorCast', {
-  params: { damageRate: 10000 },
-  fire(ctx, p) { ctx.emit({ x: -ctx.aim.x, y: -ctx.aim.y }, scale(ctx.damage, p.damageRate)) }
+  params: { count: 8, damageRate: 10000 },
+  fire(ctx, p) {
+    fan(-ctx.aim.x, -ctx.aim.y, p.count, dir => ctx.emit(dir, scale(ctx.damage, p.damageRate)))
+  }
 })
 define('ringCast', {
-  params: { every: 30, damageRate: 10000 },
+  params: { every: 30, count: rules.maxSideShots, damageRate: 10000 },
   fire(ctx, p) {
     if (ctx.cast % p.every === 0) {
-      for (const dir of directions) ctx.emit(dir, scale(ctx.damage, p.damageRate))
+      radial(p.count, false, dir => ctx.emit(dir, scale(ctx.damage, p.damageRate)))
     }
   }
 })
@@ -228,12 +260,12 @@ define('slow', {
   on: { hit(ctx, b, p, stats, e) { e.slow = stats.slow } }
 })
 define('freeze', {
-  params: { hits: 20 },
+  params: { hits: 20, frames: 600 },
   build: mark('freeze'),
   on: {
     hit(ctx, b, p, stats, e) {
       e.chill = ((e.chill || 0) + 1) % p.hits
-      if (!e.chill) e.frozen = isBoss(e) ? Math.ceil(rules.freezeFrames / 3) : rules.freezeFrames
+      if (!e.chill) e.frozen = isBoss(e) ? Math.ceil(p.frames / 3) : p.frames
     }
   }
 })
@@ -251,36 +283,38 @@ define('drain', {
 })
 // 触发载荷可能已排除父弹的目标，不能用空命中掩码判断自身是否分裂过。
 define('fragment', {
-  params: { damageRate: 10000 },
+  params: { count: 8, damageRate: 10000 },
   build: mark('fragment'),
   on: {
     hit(ctx, b, p, stats, e) {
       if (b.child || b.fragmented) return
       b.fragmented = true
-      for (const sign of [-1, 1]) {
-        ctx.spawn(b, e, { x: 2 * b.vx - sign * b.vy, y: 2 * b.vy + sign * b.vx }, p.damageRate, b.hitMask)
-      }
+      fan(b.vx, b.vy, p.count, dir => ctx.spawn(b, e, dir, p.damageRate, b.hitMask))
     }
   }
 })
 
 // —— 命中效果：按技能槽顺序依次读取目标当前状态；范围与持续伤害不再递归触发本列表 ——
 const dot = id => ({
-  params: id === 'burn' ? { damage: 100, interval: 300, ticks: 30 } : { damage: 100, interval: 300, ticks: 30, radius: 256 },
-  stack: true,
+  params: id === 'burn' ? { damage: 100, interval: 300, ticks: 30 } : { damage: 100, interval: 300, ticks: 30, radius: 256, count: 16 },
   on: { hit(ctx, b, p, stats, e) { applyDot(ctx.s, e, b, { id, ...p }) } }
 })
-define('burn', dot('burn'))
+define('burn', {
+  ...dot('burn'),
+  // 火球与火系修饰共用一个计时器，延长燃烧并保留高伤害，不重复触发。
+  merge(a, b) { return { ...b, damage: Math.max(a.damage, b.damage), ticks: a.ticks + b.ticks } }
+})
 define('infect', dot('infect'))
 define('blast', {
   params: { damage: 100, burningBonus: 100, radius: 256 },
   stack: true,
   on: {
     hit(ctx, b, p, stats, e) {
-      const damage = p.damage + (e.burn ? p.burningBonus : 0)
       ctx.trace('blast', e, e, p.radius)
       for (const other of ctx.room.enemies) {
-        if (other.hp > 0 && ctx.near(e, other, p.radius)) ctx.strike(b, other, damage)
+        if (other.hp > 0 && ctx.near(e, other, p.radius)) {
+          ctx.strike(b, other, p.damage + (other.burn ? p.burningBonus : 0))
+        }
       }
     }
   }
@@ -301,29 +335,36 @@ define('shock', {
 
 // —— 触发：弹丸满足事件时射出衍生弹（衍生弹继承修饰效果，但不再触发） ——
 define('onHit', {
-  params: { damageRate: 10000 },
+  params: { count: 8, damageRate: 10000 },
   on: {
     hit(ctx, b, p, stats, e) {
-      const other = ctx.nearest(e, b.hitMask)
-      if (other) ctx.spawn(b, e, aimAt(e, other), p.damageRate, b.hitMask)
+      if (b.child) return
+      let exclude = b.hitMask
+      for (let i = 0; i < p.count; i++) {
+        const other = ctx.nearest(e, exclude)
+        if (!other) break
+        exclude |= 1 << other.id
+        ctx.spawn(b, e, aimAt(e, other), p.damageRate, b.hitMask)
+      }
     }
   }
 })
 define('onKill', {
-  params: { damageRate: 10000 },
+  params: { count: 8, damageRate: 10000 },
   on: {
     kill(ctx, b, p, stats, e) {
-      for (let i = 0; i < 4; i++) ctx.spawn(b, e, directions[i], p.damageRate)
+      radial(p.count, false, dir => ctx.spawn(b, e, dir, p.damageRate))
     }
   }
 })
 define('onTimer', {
-  params: { frames: rules.shotLife, damageRate: 10000 },
+  params: { frames: rules.shotLife, count: 8, damageRate: 10000 },
   on: {
     tick(ctx, b, p) {
       if (b.age !== p.frames) return
-      ctx.spawn(b, b, { x: -b.vy, y: b.vx }, p.damageRate)
-      ctx.spawn(b, b, { x: b.vy, y: -b.vx }, p.damageRate)
+      for (const sign of [-1, 1]) {
+        fan(sign * b.vy, -sign * b.vx, p.count, dir => ctx.spawn(b, b, dir, p.damageRate))
+      }
     }
   }
 })
@@ -337,10 +378,10 @@ define('onBounce', {
   }
 })
 define('onExpire', {
-  params: { damageRate: 10000 },
+  params: { count: 8, damageRate: 10000 },
   on: {
     expire(ctx, b, p) {
-      for (let i = 4; i < 8; i++) ctx.spawn(b, b, directions[i], p.damageRate, b.hitMask)
+      radial(p.count, true, dir => ctx.spawn(b, b, dir, p.damageRate, b.hitMask))
     }
   }
 })

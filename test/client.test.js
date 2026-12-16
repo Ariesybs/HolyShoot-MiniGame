@@ -153,7 +153,7 @@ test('主界面进入图鉴和练习场：配卡、摆放、受击、暴击开�
   assert.equal(s.practice.critEvery, 1)
   app.keyboard({ code: 'KeyJ' }, true)
   for (let i = 0; i < 13; i++) app.advance(i * 34)
-  assert.equal(s.practice.total, 4)
+  assert.equal(s.practice.total, 48)
   const before = checksum(s)
   tap('slot:0')
   assert.equal(app.cardTip.slot, 0)
@@ -267,9 +267,9 @@ test('紧凑技能栏贴底显示，四槽热区可点击且不占用上方移�
   app.view.draw(app, 1)
   const slots = app.view.buttons.filter(b => b.id.startsWith('slot:'))
   assert.equal(slots.length, 4)
-  assert.equal(slots[3].x + slots[3].w - slots[0].x, 204)
+  assert.equal(slots[3].x + slots[3].w - slots[0].x, 103)
   for (const [i, b] of slots.entries()) {
-    assert.equal(b.w, 48)
+    assert.equal(b.w, 25)
     assert.equal(b.y, 199)
     assert.equal(b.h, 25)
     assert.equal(b.y + b.h, 224)
@@ -312,6 +312,8 @@ test('联机共享技能栏：四槽、同槽替换、叠级、提示超时且�
   }
   app.view.draw(app, 1)
   assert.deepEqual(app.view.buttons.filter(b => b.id.startsWith('slot:')).map(b => b.id), ['slot:0', 'slot:1', 'slot:2'])
+  assert.ok(!labels.includes('火球') && !labels.includes('触发槽') && !labels.includes('Lv2'))
+  assert.ok(labels.includes('2'))
   tap('slot:0')
   assert.equal(app.cardTip.slot, 0)
   assert.ok(labels.includes('火球  Lv.2'))
@@ -372,6 +374,7 @@ test('清场自动弹出选牌面板，打开动画结束后才可点选，支�
     const s = app.state = create(10)
     const room = s.rooms.find(r => r.kind === 'fight')
     s.room = room.id
+    room.pending = 0
     room.enemies = []
     const chest = room.items.find(i => i.type === 'chest')
     const slot = index % 2
@@ -406,6 +409,7 @@ function draftApp(count = 1) {
   app.page = 'game'
   const room = s.rooms.find(r => r.kind === 'fight')
   s.room = room.id
+  room.pending = 0
   room.enemies = []
   app.advance(0)
   for (let i = 0; i < DRAFT_READY; i++) step(s, [])
@@ -708,4 +712,69 @@ test('真实 WebSocket：四端建房、满员拒绝、房主开局、同步及�
   peers[1].home()
   await until(() => host.page === 'error')
   assert.match(host.message, /离线/)
+})
+
+test('生命、伤害、治疗按十倍显示，不放大次数或改写战斗状态', () => {
+  mockWx()
+  const app = impactApp(true)
+  const s = app.state
+  const labels = []
+  app.view.c.fillText = str => labels.push(str)
+  s.rooms[0].enemies[0].hp = 40
+  app.view.draw(app, 1)
+  assert.ok(labels.includes('60/60'))
+  assert.ok(labels.includes('40'))
+  app.action('testHit')
+  const before = checksum(s)
+  app.view.draw(app, 2)
+  assert.ok(labels.includes('50/60'))
+  assert.ok(labels.includes('-10'))
+  assert.equal(checksum(s), before)
+  assert.equal(levelText(1601, 1), '灼烧 4 跳 ×10 点')
+  assert.equal(levelText(1004, 1), '生命与上限 +20')
+})
+
+test('音乐随场景切换并响应暂停和后台，开关独立保存，战斗声音按事件节流', () => {
+  const callbacks = mockWx()
+  const events = []
+  let saved
+  wx.getStorageSync = () => saved
+  wx.setStorageSync = (_, v) => { saved = v }
+  wx.createInnerAudioContext = () => ({
+    play() { events.push(this.src); this.paused = false },
+    pause() { this.paused = true }, stop() { this.paused = true },
+    destroy() { this.destroyed = true }
+  })
+  const app = new Main()
+  assert.equal(events[0], 'audio/embers.mp3')
+  const menu = app.audio.bgm
+  assert.equal(menu.loop, true)
+  app.action('solo')
+  assert.ok(menu.destroyed)
+  const battle = app.audio.bgm
+  assert.equal(battle.src, 'audio/battle.mp3')
+  app.pressed = FIRE
+  app.advance(Date.now())
+  assert.ok(events.includes('audio/shot.wav'))
+  app.audio.play('shot')
+  assert.equal(events.filter(src => src === 'audio/shot.wav').length, 1)
+  callbacks.Hide()
+  assert.ok(battle.paused)
+  callbacks.Show()
+  assert.ok(battle.paused)
+  app.action('resume')
+  assert.equal(battle.paused, false)
+  app.action('pause')
+  app.action('music')
+  app.action('resume')
+  assert.ok(battle.paused)
+  assert.deepEqual(saved, { music: false, sfx: true })
+  app.action('sfx')
+  const count = events.length
+  app.action('back')
+  assert.equal(events.length, count)
+  const again = new Main()
+  assert.equal(again.audio.sfx, false)
+  assert.equal(again.audio.music, false)
+  assert.equal(events.length, count)
 })

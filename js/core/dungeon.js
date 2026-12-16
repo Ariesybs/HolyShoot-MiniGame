@@ -1,10 +1,16 @@
-const { px } = require('./fixed')
+const { px, distance2 } = require('./fixed')
 const { drawCards } = require('./card/catalog')
-const { createEnemy, pickType } = require('./enemy/kinds')
+const { createEnemy, pickType, freeId } = require('./enemy/kinds')
 
 const WIDTH = 288
 const HEIGHT = 160
-const FLOORS = 3
+// 按层设置普通房总量（含开场敌人）、补怪间隔（逻辑帧）及单人同屏上限。
+const SPAWNS = [
+  { min: 20, max: 26, interval: 24, cap: 8 },
+  { min: 27, max: 33, interval: 18, cap: 10 },
+  { min: 34, max: 40, interval: 12, cap: 12 }
+]
+const FLOORS = SPAWNS.length
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]
 const DOORS = [[144, 5], [283, 80], [144, 155], [5, 80]]
 const point = (x, y) => ({ x: px(x), y: px(y) })
@@ -24,12 +30,44 @@ function take(pool, rand) {
   return pool.splice(rand(pool.length), 1)[0]
 }
 
-function layout(room, rand, floor, count) {
-  // 四条门道、中心出生区和柱间通道始终留空。
+function pillarCells() {
   const cells = []
   for (const x of [48, 96, 192, 240]) {
     for (const y of [36, 124]) cells.push(point(x, y))
   }
+  return cells
+}
+
+function spawnCells(cells) {
+  return cells.concat([point(24, 18), point(264, 142), point(24, 142), point(264, 18),
+    point(116, 18), point(172, 142), point(116, 142), point(172, 18)])
+}
+
+// 计时只在当前战斗房推进。满场时保留到期的名额，空场时立即补怪。
+function reinforce(s, room) {
+  if (!room.pending) return
+  const rule = SPAWNS[s.floor - 1]
+  if (room.spawnIn > 0) room.spawnIn--
+  if (room.enemies.length && room.spawnIn) return
+  if (room.enemies.length >= rule.cap + s.players.length - 1) return
+  const id = freeId(room.enemies)
+  if (id < 0) return
+  const open = pillarCells().filter(p => !room.blocks.some(b => b.x === p.x && b.y === p.y))
+  const cells = spawnCells(open).filter(p =>
+    !room.enemies.some(e => distance2(e, p) < px(18) ** 2) &&
+    !s.players.some(player => player.hp && distance2(player, p) < px(36) ** 2))
+  if (!cells.length) return
+  const rand = randomSource(s.seed ^ Math.imul(s.floor, 0x9e3779b9) ^ (room.id << 8) ^ room.pending)
+  const enemy = createEnemy(pickType(rand, s.floor), cells[rand(cells.length)], id, s.floor, 20 + rand(25))
+  enemy.wake = 12
+  room.enemies.push(enemy)
+  room.pending--
+  room.spawnIn = rule.interval
+}
+
+function layout(room, rand, floor, count, seed) {
+  // 四条门道、中心出生区和柱间通道始终留空。
+  const cells = pillarCells()
   const pillars = 2 + rand(4)
   for (let i = 0; i < pillars; i++) room.blocks.push(take(cells, rand))
   if (room.kind === 'start' || room.kind === 'vault') {
@@ -37,12 +75,18 @@ function layout(room, rand, floor, count) {
   } else {
     const boss = room.kind === 'boss'
     const enemies = boss ? 1 : 2 + floor + rand(3) + count - 1
-    cells.push(point(24, 18), point(264, 142), point(24, 142), point(264, 18),
-      point(116, 18), point(172, 142), point(116, 142), point(172, 18))
+    const positions = spawnCells(cells)
+    if (!boss) {
+      const rule = SPAWNS[floor - 1]
+      // 独立随机流，调整刷怪数量不会改变宝箱和地图。
+      const roll = randomSource(seed ^ Math.imul(room.id + 1, 0x85ebca6b) ^ Math.imul(floor, 0x9e3779b9))
+      room.pending = rule.min + roll(rule.max - rule.min + 1) - enemies
+      room.spawnIn = rule.interval
+    }
     // 怪物种类按 js/config/enemies.js 的分层权重抽取，首领生命随人数缩放。
     for (let i = 0; i < enemies; i++) {
       const type = boss ? 'warden' : pickType(rand, floor)
-      room.enemies.push(createEnemy(type, take(cells, rand), i, floor, 35 + rand(38), boss ? count : 1))
+      room.enemies.push(createEnemy(type, take(positions, rand), i, floor, 35 + rand(38), boss ? count : 1))
     }
   }
   if (room.kind === 'boss') {
@@ -95,8 +139,8 @@ function generate(seed, floor, count) {
   rooms[0].kind = 'start'
   rooms[queue.pop()].kind = 'boss'
   rooms[queue[1 + rand(queue.length - 1)]].kind = 'vault'
-  for (const room of rooms) layout(room, rand, floor, count)
+  for (const room of rooms) layout(room, rand, floor, count, seed)
   return rooms
 }
 
-module.exports = { generate, randomSource, WIDTH, HEIGHT, FLOORS, DOORS, DIRS, point }
+module.exports = { generate, reinforce, SPAWNS, randomSource, WIDTH, HEIGHT, FLOORS, DOORS, DIRS, point }

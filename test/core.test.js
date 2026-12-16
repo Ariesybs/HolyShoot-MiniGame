@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { px, div, mul, vector, isqrt } = require('../js/core/fixed')
-const { generate, DOORS, DIRS, point } = require('../js/core/dungeon')
+const { generate, SPAWNS, DOORS, DIRS, point } = require('../js/core/dungeon')
 const { create, step, nearby, validInput, IDLE, USE, FIRE, DASH, PICK, REFRESH, EXCHANGE,
   DRAFT_READY, canRefreshDraft, CARD_FX, CHOICE_LIMIT, FPS } = require('../js/core/game')
 const { checksum, packFrame, consume } = require('../js/core/sync')
@@ -74,7 +74,7 @@ test('只用操作输入从营地进战斗房，清场选牌后原路返回', ()
   for (let n = 0; n < 80 && s.room === 0; n++) step(s, [[...DIRS[dir], 0, 0, USE]])
   assert.notEqual(s.room, 0)
   assert.equal(s.rooms[s.room].clear, false)
-  for (let n = 0; n < 400 && !s.rooms[s.room].clear; n++) step(s, [[0, 0, 0, 0, FIRE]])
+  for (let n = 0; n < 30 * FPS && !s.rooms[s.room].clear; n++) step(s, [[0, 0, 0, 0, FIRE]])
   assert.ok(s.rooms[s.room].clear)
   assert.equal(s.draft.selected, -1)
   step(s, [use])
@@ -109,6 +109,7 @@ test('冒险模式与练习场一致：每 5 次命中暴击双倍，记录伤�
   const room = s.rooms.find(r => r.kind === 'fight')
   s.room = room.id
   room.blocks = []
+  room.pending = 0
   room.enemies = [Object.assign(createEnemy('turret', point(200, 80), 0, 1, 0), { hp: 999, maxHp: 999, frozen: 9999 })]
   Object.assign(s.players[0], point(144, 80), { hp: 99, maxHp: 99 })
   const target = room.enemies[0]
@@ -120,9 +121,9 @@ test('冒险模式与练习场一致：每 5 次命中暴击双倍，记录伤�
     if (s.hits) assert.ok(s.floats.length > 0)
   }
   assert.equal(s.hits, 5)
-  assert.deepEqual(amounts, [2, 2, 2, 2, 4])
+  assert.deepEqual(amounts, [16, 22, 16, 25, 34])
   assert.equal(s.floats.at(-1).crit, true)
-  assert.equal(s.floats.at(-1).amount, 4)
+  assert.equal(s.floats.at(-1).amount, amounts[4])
   for (let n = 0; n < 30; n++) step(s, [])
   assert.ok(s.floats.every(f => s.frame - f.frame < 26))
 })
@@ -131,6 +132,7 @@ test('冒险模式与练习场一致：每 5 次命中暴击双倍，记录伤�
 function clearedFight(s) {
   const room = s.rooms.find(r => r.kind === 'fight')
   s.room = room.id
+  room.pending = 0
   room.enemies = []
   return room
 }
@@ -466,11 +468,70 @@ test('花个人金币升级共享技能槽：价格随等级上涨，钱不够�
   upgrade(1, 0)
   assert.equal(other.coins, 10000 - spent)
   assert.equal(s.deck.slots[0].level, 5)
-  assert.ok(s.deck.spells[0].stats.damage > 2)
+  assert.equal(s.deck.spells[0].stats.damage, rules.base.damage)
+  assert.equal(s.deck.spells[0].fire[0].params.count, 5)
 
   const lab = setupPractice(create(1), FPS)
   acquireCard(lab, 1102)
   step(lab, [[0, 0, 0, 0, 0, 1]])
   assert.equal(lab.deck.slots[0].level, 2)
   assert.equal(lab.players[0].coins, 0)
+})
+
+test('普通房在有敌人时持续补怪，清得快立即补，全部消灭才结算', () => {
+  for (const floor of [1, 2, 3]) {
+    const s = create(37, 2)
+    s.floor = floor
+    s.rooms = generate(s.seed, floor, 2)
+    const room = s.rooms.find(r => r.kind === 'fight')
+    s.room = room.id
+    s.players[1].hp = 0
+    const first = room.enemies.length
+    const total = first + room.pending
+    assert.ok(total >= 20 && total <= 40)
+    for (const e of room.enemies) e.frozen = 999
+    for (let i = 1; i < SPAWNS[floor - 1].interval; i++) step(s, [])
+    assert.equal(room.enemies.length, first)
+    step(s, [])
+    assert.equal(room.enemies.length, first + 1)
+    assert.equal(room.enemies.at(-1).wake, 12)
+    let spawned = first + 1
+    while (spawned < total) {
+      room.enemies = []
+      step(s, [use])
+      assert.equal(room.enemies.length, 1)
+      assert.equal(room.pending, total - ++spawned)
+      assert.equal(room.clear, false)
+      assert.equal(s.draft, null)
+      assert.equal(s.players[1].hp, 0)
+    }
+    room.enemies = []
+    step(s, [])
+    assert.ok(room.clear && s.draft)
+    assert.equal(s.players[1].hp, 2)
+    assert.equal(s.drafts, 1)
+  }
+})
+
+test('满场保留补怪名额，腾出位置后当帧补齐，复用编号不继承命中记录', () => {
+  const s = create(37)
+  const room = s.rooms.find(r => r.kind === 'fight')
+  s.room = room.id
+  room.blocks = []
+  const { cap } = SPAWNS[0]
+  room.enemies = Array.from({ length: cap }, (_, id) => ({
+    ...createEnemy('wisp', point(40 + 24 * id, 60), id, 1, 100), frozen: 100
+  }))
+  room.spawnIn = 1
+  const pending = room.pending
+  step(s, [])
+  assert.equal(room.pending, pending)
+  assert.equal(room.enemies.length, cap)
+  room.enemies[0].hp = 0
+  s.shots.push({ ...point(144, 120), vx: 1, vy: 0, hitMask: 3, damage: 2 })
+  step(s, [])
+  assert.equal(room.pending, pending - 1)
+  assert.equal(room.enemies.length, cap)
+  assert.equal(room.enemies.at(-1).id, 0)
+  assert.equal(s.shots[0].hitMask, 2)
 })

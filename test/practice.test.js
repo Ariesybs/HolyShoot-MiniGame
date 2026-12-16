@@ -50,23 +50,24 @@ test('第五击真实双倍伤害、金色大字、滚动秒伤及飘字过期',
   run(s, 21)
   const log = s.practice
   assert.equal(log.hits, 5)
-  assert.equal(log.total, 12)
-  assert.equal(s.rooms[0].enemies[0].hp, 18)
-  assert.equal(log.dps, 10)
+  assert.equal(log.total, 126)
+  assert.equal(s.rooms[0].enemies[0].hp, 174)
+  assert.equal(log.dps, 102)
   assert.equal(s.floats.at(-1).crit, true)
   const sizes = {}
   const ctx = {
     save() {}, restore() {}, translate() {}, scale() {},
+    strokeText() {},
     fillText(str) {
       sizes[str] = parseInt(this.font.match(/\d+/)[0], 10)
     }
   }
   damageNumbers(ctx, s, 0)
-  assert.ok(sizes['4'] > sizes['2'])
+  assert.ok(sizes['46'] > sizes['17'])
   assert.ok(Object.keys(sizes).every(str => /^\d+$/.test(str)))
   run(s, 45)
   assert.equal(log.dps, 0)
-  assert.equal(log.total, 12)
+  assert.equal(log.total, 126)
   assert.equal(s.floats.length, 0)
 })
 
@@ -105,10 +106,10 @@ test('同帧多次命中分别合并普通和暴击数字，不丢失伤害统�
   for (let i = 0; i < 10; i++) practiceHit(s, landHit(s, s.rooms[0].enemies[0], 2))
   const [normal, crit] = s.floats
   assert.equal(s.floats.length, 2)
-  assert.equal(normal.amount, 16)
-  assert.equal(crit.amount, 8)
+  assert.equal(normal.amount, 155)
+  assert.equal(crit.amount, 96)
   assert.notEqual(normal.lane, crit.lane)
-  assert.equal(s.practice.total, 24)
+  assert.equal(s.practice.total, 251)
   assert.equal(s.practice.hits, 10)
 })
 
@@ -125,7 +126,7 @@ test('击杀触发、清场回复、木偶重生和重复配卡不累积生命',
   assert.equal(p.hp, 3)
   assert.equal(s.shots.filter(b => b.child).length, 4)
   run(s, 15)
-  assert.equal(s.rooms[0].enemies[0].hp, 30)
+  assert.equal(s.rooms[0].enemies[0].hp, 300)
   assert.equal(p.hp, 3)
   editDeck(s, 0, 0)
   assert.deepEqual(s.deck.slots, [null, null, null, null])
@@ -167,11 +168,11 @@ test('火球、穿透、分裂与孤立命中触发：邻近伤害和派生弹�
   placeDummy(s, 228, 80)
   run(s, 22, fire)
   const [first, second] = s.rooms[0].enemies
-  assert.equal(first.hp, 28)
-  assert.equal(second.hp, 29)
+  assert.equal(first.hp, 276)
+  assert.equal(second.hp, 290)
   assert.equal(s.shots.filter(b => b.child).length, 3)
   run(s, 1)
-  assert.equal(first.hp, 28)
+  assert.equal(first.hp, 276)
 })
 
 test('黑洞引力搭配加速、巨大化、追踪、减速和吸血；冰晶三击冻结；激光发射光束', () => {
@@ -208,7 +209,7 @@ test('黑洞引力搭配加速、巨大化、追踪、减速和吸血；冰晶�
   const laser = lab(1106)
   step(laser, [fire])
   assert.equal(laser.traces[0].kind, 'beam')
-  assert.equal(laser.rooms[0].enemies[0].hp, 28)
+  assert.equal(laser.rooms[0].enemies[0].hp, 276)
 })
 
 test('数量槽：双重、三重并排完整施法，环形与镜像追加，普通弹每三轮追加', () => {
@@ -275,4 +276,50 @@ test('四人全卡组持续施法：弹幕有界，重放校验一致，冒险�
     assert.ok(a.shots.every(shot => Number.isSafeInteger(shot.x) && Number.isSafeInteger(shot.y)))
   }
   assert.equal(checksum(a), checksum(b))
+})
+
+test('同种子直击覆盖 15～25，必暴逐次翻倍；持续伤害不随机', () => {
+  const a = lab()
+  const b = lab()
+  b.practice.critEvery = 1
+  const seen = new Set()
+  for (let i = 0; i < 256; i++) {
+    a.frame = b.frame = i
+    const hit = landHit(a, a.rooms[0].enemies[0], 2)
+    seen.add(hit)
+    assert.equal(landHit(b, b.rooms[0].enemies[0], 2), hit * 2)
+  }
+  assert.deepEqual(seen, new Set(Array.from({ length: 11 }, (_, i) => 15 + i)))
+  assert.equal(landHit(a, a.rooms[0].enemies[0], 1, false), 10)
+})
+
+test('命中与击杀粒子分级、过期停止绘制，反弹拖尾经过真实拐点', () => {
+  const { impacts, Trails } = require('../js/combatFx')
+  const s = lab()
+  const target = s.rooms[0].enemies[0]
+  const path = []
+  let sparks = 0
+  const c = { save() {}, restore() {}, beginPath() {}, arc() {}, stroke() {}, moveTo() {},
+    fillRect() { sparks++ }, lineTo(x, y) { path.push([x, y]) } }
+  landHit(s, target, 2)
+  impacts(c, s, 0)
+  const normal = sparks
+  assert.ok(normal > 0)
+  target.hp = 1
+  landHit(s, target, 2)
+  const before = checksum(s)
+  sparks = 0
+  impacts(c, s, 0)
+  assert.ok(sparks > normal)
+  assert.equal(checksum(s), before)
+  sparks = 0
+  impacts(c, s, 16)
+  assert.equal(sparks, 0)
+  const trails = new Trails()
+  const b = { x: px(1), y: px(2) }
+  trails.capture([b])
+  b.x = px(4)
+  trails.capture([b])
+  trails.draw(c, b, 4, 5, '#fff')
+  assert.deepEqual(path, [[4, 2], [1, 2]])
 })

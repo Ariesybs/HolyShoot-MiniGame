@@ -1,5 +1,5 @@
 const { UNIT, px, vector, distance2 } = require('./fixed')
-const { generate, randomSource, WIDTH, HEIGHT, FLOORS, DOORS, DIRS, point } = require('./dungeon')
+const { generate, reinforce, randomSource, WIDTH, HEIGHT, FLOORS, DOORS, DIRS, point } = require('./dungeon')
 const { catalog, drawCards, upgradeCost, SLOT_TYPES } = require('./card/catalog')
 const { compileDeck, acquireCard, upgradeSlot, equipDeck } = require('./card/deck')
 const { validatePresets, compilePreset } = require('./card/presets')
@@ -243,11 +243,16 @@ function step(s, inputs) {
   if (s.practice) return practiceClear(s)
   updateEnemies(s, room)
   updateCoins(s, room)
-  if (s.players.every(p => !p.hp)) s.status = 'lost'
-  else if (!room.clear && !room.enemies.length) {
-    room.clear = true
+  if (s.players.every(p => !p.hp)) {
+    s.status = 'lost'
+    return
+  }
+  if (room.clear) return
+  reinforce(s, room)
+  if (!room.pending && !room.enemies.length) {
     s.shots = []
     s.hazards = []
+    room.clear = true
     for (const p of s.players) {
       if (!p.hp) p.hp = 2
       if (p.buffs.clearHeal) p.hp = Math.min(p.maxHp, p.hp + p.buffs.clearHeal)

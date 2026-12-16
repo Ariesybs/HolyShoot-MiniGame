@@ -1,3 +1,4 @@
+const Audio = require('./audio')
 const { Render, pads, X, Y } = require('./render')
 const { openBook, bookForCard } = require('./cardBook')
 const { SLOT_TOP } = require('./cardBar')
@@ -40,6 +41,7 @@ class Main {
   }
 
   constructor() {
+    this.audio = new Audio()
     this.view = new Render()
     this.keys = new Set()
     this.hidden = false
@@ -63,6 +65,7 @@ class Main {
     wx.onTouchCancel(release)
     wx.onHide(() => {
       this.hidden = true
+      this.audio.sync(this)
       this.resetInput()
       if (this.page !== 'game') return
       if (this.net) this.net.input(IDLE)
@@ -70,8 +73,19 @@ class Main {
     })
     wx.onShow(() => {
       this.hidden = false
+      this.audio.sync(this)
       this.last = Date.now()
     })
+    if (wx.onAudioInterruptionBegin && wx.onAudioInterruptionEnd) {
+      wx.onAudioInterruptionBegin(() => {
+        this.audio.interrupted = true
+        this.audio.sync(this)
+      })
+      wx.onAudioInterruptionEnd(() => {
+        this.audio.interrupted = false
+        this.audio.sync(this)
+      })
+    }
     if (wx.onWindowResize) wx.onWindowResize(() => {
       this.resetInput()
       this.view.resize()
@@ -100,6 +114,7 @@ class Main {
     if (!down) return this.keys.delete(key)
     const shortcut = [event.ctrlKey, event.metaKey, event.altKey].some(flag)
     if (shortcut || flag(event.repeat) || this.keys.has(key)) return
+    this.audio.sync(this, true)
     if (this.page === 'loadout' && (key === 'escape' || key === 'b')) return this.action('done')
     if (this.page === 'presets' && (key === 'escape' || key === 'p')) return this.action('done')
     if (this.page !== 'game' || this.paused || this.state.status !== 'playing') return
@@ -180,6 +195,13 @@ class Main {
 
   action(id) {
     this.view.buttons = []
+    if (id === 'music' || id === 'sfx') this.audio.toggle(id)
+    else this.handleAction(id)
+    this.audio.sync(this, true)
+    this.audio.play(id === 'testHit' ? 'hurt' : 'tap')
+  }
+
+  handleAction(id) {
     if (id.startsWith('slot:')) {
       const slot = Number(id.slice(5))
       const { frame } = this.state
@@ -296,11 +318,12 @@ class Main {
     const [x, y] = this.touchPoint(t)
     const btn = this.hitButton(x, y)
     if (btn) return this.action(btn.id)
+    this.audio.sync(this, true)
     if (this.page !== 'game' || this.paused || this.state.status !== 'playing' || this.state.draft) return
     this.cardTip = null
     if (this.placing) return placeDummy(this.state, x - X, y - Y)
     // 底栏技能槽区域不启动移动/射击
-    if (y >= SLOT_TOP - 4) return
+    if (y >= SLOT_TOP - 6) return
     const within = ([a, b], radius) => (a - x) ** 2 + (b - y) ** 2 <= radius ** 2
     if (within(pads.dash, 23)) this.pressed |= DASH
     else if (within(pads.use, 24) && nearby(this.state, this.state.players[this.slot])) this.pressed |= USE
@@ -345,9 +368,11 @@ class Main {
   advance(time, packet) {
     const state = this.state
     const previousFrame = state.frame
+    const sound = this.audio.snapshot(this)
     this.view.captureMotion(state, time)
     if (packet) consume(state, packet)
     else step(state, [this.sample()])
+    this.audio.frame(this, sound)
     this.vibrateOnCrit(state, previousFrame)
     if (state.draft && state.draft.presentedAt === state.frame) {
       this.clearControls()
@@ -378,6 +403,7 @@ class Main {
         }
       }
     } else this.elapsed = 0
+    this.audio.sync(this)
     this.view.draw(this, Math.floor(now / 16), now)
     requestAnimationFrame(this.loop)
   }

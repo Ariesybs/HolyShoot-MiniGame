@@ -65,12 +65,12 @@ test('灼烧每半秒一跳并到期；击中爆炸波及附近目标', () => {
   cast(burn, burn.players[0])
   advance(burn, 22)
   const [a, b] = burn.rooms[0].enemies
-  assert.equal(a.hp, 28)
-  assert.equal(b.hp, 30)
+  assert.equal(a.hp, 276)
+  assert.equal(b.hp, 300)
   advance(burn, 14)
-  assert.equal(a.hp, 28)
+  assert.equal(a.hp, 276)
   advance(burn, 46)
-  assert.equal(a.hp, 24)
+  assert.equal(a.hp, 236)
   assert.equal(a.burn, undefined)
 
   const blast = lab(1101, 1603)
@@ -78,8 +78,8 @@ test('灼烧每半秒一跳并到期；击中爆炸波及附近目标', () => {
   cast(blast, blast.players[0])
   advance(blast, 22)
   const [first, second] = blast.rooms[0].enemies
-  assert.equal(first.hp, 26)
-  assert.equal(second.hp, 28)
+  assert.equal(first.hp, 256)
+  assert.equal(second.hp, 280)
 })
 
 test('感染只传播一次并到期；电击麻痹有冷却', () => {
@@ -94,8 +94,8 @@ test('感染只传播一次并到期；电击麻痹有冷却', () => {
   assert.ok(b.infect)
   assert.equal(c.infect, undefined)
   advance(s, 60)
-  assert.ok(a.hp < 28 && b.hp < 30)
-  assert.equal(c.hp, 30)
+  assert.ok(a.hp === 246 && b.hp === 270)
+  assert.equal(c.hp, 300)
   assert.equal(a.infect, undefined)
   assert.equal(b.infect, undefined)
 
@@ -108,17 +108,17 @@ test('感染只传播一次并到期；电击麻痹有冷却', () => {
 test('灼烧击杀触发击杀爆发，木偶复活清除状态', () => {
   const s = lab(1101, 1601, 1402)
   s.players[0].x = px(196)
-  s.rooms[0].enemies[0].hp = 5
+  s.rooms[0].enemies[0].hp = 50
   for (let i = 0; i < 9; i++) step(s, [[0, 0, 127, 0, FIRE, 0]])
   advance(s, 7)
   assert.equal(s.kills, 1)
   assert.equal(s.shots.filter(b => b.child).length, 4)
   advance(s, 15)
   assert.equal(s.rooms[0].enemies[0].burn, undefined)
-  assert.equal(s.rooms[0].enemies[0].hp, 30)
+  assert.equal(s.rooms[0].enemies[0].hp, 300)
 })
 
-test('冒险开局预设：被动属于各玩家，同卡叠级加伤，选到同类卡替换技能', () => {
+test('冒险开局预设：被动属于各玩家，同卡升级增强溅射，选到同类卡替换技能', () => {
   const initial = { slots: [1102, 1102, 1202, 1301, 1401], buffs: [1504, 1004] }
   const s = createAdventure(34, 2, initial)
   const [p, other] = s.players
@@ -130,14 +130,14 @@ test('冒险开局预设：被动属于各玩家，同卡叠级加伤，选到�
   assert.equal(s.deck.spells[0].stats.shield, undefined)
   assert.equal(s.deck.spells[0].stats.moveSpeed, undefined)
   cast(s, p)
-  assert.deepEqual(s.shots.map(b => b.damage), [3, 3])
+  assert.deepEqual(s.shots.map(b => b.damage), [2, 2])
   assert.deepEqual(s.shots.map(b => b.pierce), [1, 1])
-  assert.ok(s.shots.every(b => shotStats(s.deck, b).splash))
+  assert.ok(s.shots.every(b => shotStats(s.deck, b).splash === 2))
   assert.equal(acquireCard(s, 1001), 1202)
   acquireCard(s, 1504)
   assert.equal(p.buffs.shield, 2)
   cast(s, other)
-  assert.deepEqual(s.shots.slice(-2).map(b => [b.damage, b.pierce]), [[4, 0], [4, 0]])
+  assert.deepEqual(s.shots.slice(-2).map(b => [b.damage, b.pierce]), [[2, 0], [2, 0]])
   assert.equal(p.maxHp, 8)
   assert.notEqual(combatHash(undefined, initial), combatHash(undefined, { ...initial, slots: [1102, 1202, 1301, 1401] }))
   assert.notEqual(combatHash(undefined, initial), combatHash(undefined, { ...initial, buffs: [] }))
@@ -149,10 +149,10 @@ test('命中追击：穿透弹命中后追向另一个目标，追击弹不再�
   const room = s.rooms[0]
   cast(s, s.players[0])
   for (let i = 0; i < 22; i++) step(s, [])
-  assert.equal(room.enemies[0].hp, 28)
+  assert.equal(room.enemies[0].hp, 276)
   assert.equal(s.shots.filter(b => b.child).length, 1)
   for (let i = 0; i < 20; i++) step(s, [])
-  assert.ok(room.enemies[1].hp < 30)
+  assert.ok(room.enemies[1].hp < 300)
   assert.ok(s.shots.filter(b => b.child).length <= 1)
 })
 
@@ -245,6 +245,9 @@ test('工坊：静态资源、模拟预览、导入校验、保存与读回，�
   assert.deepEqual(result.plan.slots.map(e => [e.id, e.level]), [[1102, 2], [1601, 1], [1301, 1], [1401, 1]])
   assert.deepEqual(result.plan.passives.map(e => e.id), [1504])
   assert.equal(result.plan.copies, 2)
+  assert.equal(result.plan.damage, 20)
+  assert.equal(result.frames[0].targets[0][2], 300)
+  assert.ok(result.frames.some(frame => frame.floats.some(f => f[2] >= 10)))
   assert.equal((await request('/api/validate', 'POST', { config })).status, 200)
   const bad = { starter: null, decks: [{ name: '冲突', slots: [1101, 1102], buffs: [] }] }
   assert.equal((await request('/api/validate', 'POST', { config: bad })).status, 400)
@@ -256,4 +259,75 @@ test('工坊：静态资源、模拟预览、导入校验、保存与读回，�
   assert.deepEqual(fresh.config, config)
   assert.equal((await put({ ...fresh, config: { starter: '不存在', decks: [] } })).status, 400)
   assert.deepEqual(require(file), config)
+})
+
+test('每张武器卡逐级改变专属效果和说明，不改变主弹伤害', () => {
+  for (const id of catalog.pool) {
+    const card = catalog.cards[id]
+    if (card.type === 'passive') continue
+    const s = lab(id)
+    const plans = new Set()
+    for (let level = 1; level <= card.maxLevel; level++) {
+      if (level > 1) acquireCard(s, id)
+      assert.equal(s.deck.spells[0].stats.damage, rules.base.damage, card.name)
+      plans.add(JSON.stringify(s.deck.spells))
+    }
+    assert.equal(plans.size, card.maxLevel, card.name)
+    assert.equal(new Set(card.levels.map(l => l.description)).size, card.maxLevel, card.name)
+  }
+})
+
+test('分裂逐级产生 2～6 道独立弹道，穿透、反弹逐级增加且互不覆盖', () => {
+  for (let level = 1; level <= 5; level++) {
+    const s = lab(...Array(level).fill(1305), ...Array(level).fill(1202), ...Array(level).fill(1404))
+    cast(s, s.players[0])
+    assert.equal(s.shots[0].pierce, level)
+    assert.equal(s.shots[0].bounce, level)
+    advance(s, 22)
+    const children = s.shots.filter(b => b.child)
+    assert.equal(children.length, level + 1)
+    assert.equal(new Set(children.map(b => b.vy)).size, level + 1)
+    assert.ok(children.every(b => b.vx > 0 && b.damage === 1))
+  }
+  const s = lab(...Array(5).fill(1203), 1404)
+  assert.equal(s.deck.spells[0].stats.bounce, 6)
+})
+
+test('升级感染按距离选择目标，二次感染不再传播', () => {
+  for (let level = 1; level <= 5; level++) {
+    const s = lab(...Array(level).fill(1602))
+    for (const [x, y] of [[254, 80], [208, 36], [178, 108], [184, 56], [234, 80], [208, 100]]) {
+      placeDummy(s, x, y)
+    }
+    cast(s, s.players[0])
+    advance(s, 42)
+    const targets = s.rooms[0].enemies.slice(1)
+    assert.equal(targets.length, 6)
+    assert.deepEqual(targets.map(e => !!e.infect), targets.map((_, i) => i >= 6 - level))
+    advance(s, 20)
+    assert.equal(targets.filter(e => e.infect).length, level)
+  }
+})
+
+test('烈焰提升每跳伤害，灼烧延长时间，火球与燃烧共用一个计时器', () => {
+  for (const [slots, damage, ticks] of [[[1001, 1001], 2, 2], [Array(5).fill(1601), 1, 8], [[1102, 1601], 1, 6]]) {
+    const s = lab(...slots)
+    cast(s, s.players[0])
+    advance(s, 22)
+    const e = s.rooms[0].enemies[0]
+    assert.equal(e.burn.until - s.frame, ticks * 15)
+    advance(s, ticks * 15)
+    assert.equal(e.hp, 276 - 10 * damage * ticks)
+    assert.equal(e.burn, undefined)
+  }
+})
+
+test('二级爆炸扩大半径，只对范围内燃烧中的目标增伤', () => {
+  const s = lab(1102, 1603, 1603)
+  placeDummy(s, 244, 80)
+  placeDummy(s, 208, 120)
+  cast(s, s.players[0])
+  advance(s, 22)
+  assert.deepEqual(s.rooms[0].enemies.map(e => e.hp), [226, 280, 300])
+  assert.equal(s.traces.find(t => t.kind === 'blast').radius, 38)
 })

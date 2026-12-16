@@ -1,3 +1,4 @@
+const { points } = require('../../js/core/hits')
 const { catalog, levelText, SLOT_TYPES } = require('../../js/core/card/catalog')
 const { MAX_PRESETS, MAX_BUFFS } = require('../../js/core/card/presets')
 const { create, step, FIRE, FPS } = require('../../js/core/game')
@@ -39,7 +40,7 @@ function preview(slots, buffs) {
   const plan = {
     slots: deck.slots.map(describe),
     passives: deck.passives.map(describe),
-    damage: spell.stats.damage, interval: spell.stats.interval, copies: deck.spells.length
+    damage: points(spell.stats.damage), interval: spell.stats.interval, copies: deck.spells.length
   }
   const frames = []
   for (let i = 0; i < FPS * 5; i++) {
@@ -49,7 +50,7 @@ function preview(slots, buffs) {
         pos(b.x), pos(b.y), (deck.spells[b.branch] || spell).base, b.radius, !!b.child
       ]),
       targets: s.rooms[0].enemies.map(e => [
-        pos(e.x), pos(e.y), e.hp, e.hit, !!e.frozen, !!e.burn, !!e.infect, e.stunUntil > s.frame
+        pos(e.x), pos(e.y), e.hp, e.hit, !!e.frozen, !!e.burn, !!e.infect, e.stunUntil > s.frame, e.maxHp
       ]),
       traces: s.traces.map(f => [f.kind, pos(f.x), pos(f.y), pos(f.endX), pos(f.endY), f.radius]),
       floats: s.floats.map(f => [pos(f.x) + f.lane * 8, pos(f.y), f.amount, s.frame - f.frame])

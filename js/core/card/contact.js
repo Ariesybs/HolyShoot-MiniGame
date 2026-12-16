@@ -8,6 +8,8 @@ function applyDot(s, e, b, effect, secondary = false) {
   const current = e[key]
   if (current && current.until >= s.frame) {
     // 刷新结束时间而不推迟下一跳，高射速时持续伤害也会正常结算。
+    current.effect = effect
+    current.source = b
     current.until = s.frame + effect.interval * effect.ticks
     return
   }
@@ -20,19 +22,14 @@ function applyDot(s, e, b, effect, secondary = false) {
 
 function spread(ctx, e, dot) {
   dot.spread = false
-  let target
-  let range = px(dot.effect.radius) ** 2
-  for (const other of ctx.room.enemies) {
-    if (other === e || other.hp <= 0 || other.infect) continue
-    const d = distance2(e, other)
-    if (d <= range && (!target || d < range)) {
-      target = other
-      range = d
-    }
+  const range = px(dot.effect.radius) ** 2
+  const targets = ctx.room.enemies.filter(other => other !== e && other.hp > 0 &&
+    !other.infect && distance2(e, other) <= range)
+  targets.sort((a, b) => distance2(e, a) - distance2(e, b) || a.id - b.id)
+  for (const target of targets.slice(0, dot.effect.count)) {
+    applyDot(ctx.s, target, dot.source, dot.effect, true)
+    ctx.trace('infect', e, target)
   }
-  if (!target) return
-  applyDot(ctx.s, target, dot.source, dot.effect, true)
-  ctx.trace('infect', e, target)
 }
 
 function tickStatuses(ctx) {

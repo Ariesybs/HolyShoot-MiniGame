@@ -62,6 +62,7 @@ solo.players[0].coins = 6
 const cleared = solo.rooms.find(r => r.kind === 'fight')
 solo.room = cleared.id
 cleared.visited = true
+cleared.pending = 0
 cleared.enemies = []
 step(solo, [])
 for (let n = 0; n < 2; n++) step(solo, [])

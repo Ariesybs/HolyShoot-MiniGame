@@ -18,6 +18,7 @@ function arena(floor, enemies, at = point(144, 80), seed = 7, count = 1) {
   s.room = room.id
   room.blocks = []
   room.items = []
+  room.pending = 0
   room.enemies = enemies
   s.players.forEach((p, i) => Object.assign(p, at, { y: at.y + px(i * 12), hp: 999, maxHp: 999, safe: 0 }))
   return { s, room, p: s.players[0] }
