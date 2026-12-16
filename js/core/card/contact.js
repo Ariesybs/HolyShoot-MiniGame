@@ -1,5 +1,8 @@
 const { px, distance2 } = require('../fixed')
+const { isBoss } = require('../enemy/kinds')
 
+// 命中状态的公共实现，供 effects.js 中的灼烧、感染、电击等钩子复用。
+// ctx 由弹丸运行时提供：strike(b, e, damage)、trace(kind, from, to, radius) 等。
 function applyDot(s, e, b, effect, secondary = false) {
   const key = effect.id
   const current = e[key]
@@ -29,7 +32,7 @@ function spread(ctx, e, dot) {
   }
   if (!target) return
   applyDot(ctx.s, target, dot.source, dot.effect, true)
-  ctx.trace(ctx.s, 'infect', e, target)
+  ctx.trace('infect', e, target)
 }
 
 function tickStatuses(ctx) {
@@ -40,7 +43,7 @@ function tickStatuses(ctx) {
       if (!dot || e.hp <= 0) continue
       if (s.frame >= dot.next) {
         if (dot.spread) spread(ctx, e, dot)
-        ctx.strike(ctx, dot.source, e, dot.effect.damage)
+        ctx.strike(dot.source, e, dot.effect.damage)
         dot.next += dot.effect.interval
       }
       if (s.frame >= dot.until) delete e[key]
@@ -52,33 +55,11 @@ function shock(ctx, b, origin, target, effect) {
   const { s } = ctx
   if (target.hp <= 0) return
   if (!target.shockReady || s.frame >= target.shockReady) {
-    target.stunUntil = s.frame + (target.type === 'warden' ? Math.ceil(effect.stun / 3) : effect.stun)
+    target.stunUntil = s.frame + (isBoss(target) ? Math.ceil(effect.stun / 3) : effect.stun)
     target.shockReady = s.frame + effect.cooldown
   }
-  ctx.trace(s, 'shock', origin === target ? { x: target.x, y: target.y - px(17) } : origin, target)
-  ctx.strike(ctx, b, target, effect.damage)
+  ctx.trace('shock', origin === target ? { x: target.x, y: target.y - px(17) } : origin, target)
+  ctx.strike(b, target, effect.damage)
 }
 
-// 只在弹丸直接命中时执行。范围、持续和传导伤害复用击杀结算，不再触发本列表。
-function applyContacts(ctx, b, e, contacts) {
-  const { s, room } = ctx
-  for (const effect of contacts) {
-    if (effect.id === 'burn' || effect.id === 'infect') {
-      applyDot(s, e, b, effect)
-    } else if (effect.id === 'blast') {
-      const damage = effect.damage + (e.burn ? effect.burningBonus : 0)
-      ctx.trace(s, 'blast', e, e, effect.radius)
-      for (const other of room.enemies) {
-        if (other.hp > 0 && distance2(e, other) <= px(effect.radius) ** 2) ctx.strike(ctx, b, other, damage)
-      }
-    } else if (effect.id === 'shock') {
-      shock(ctx, b, e, e, effect)
-      if (!e.infect) continue
-      for (const other of room.enemies) {
-        if (other !== e && distance2(e, other) <= px(effect.radius) ** 2) shock(ctx, b, e, other, effect)
-      }
-    }
-  }
-}
-
-module.exports = { applyContacts, tickStatuses }
+module.exports = { applyDot, shock, tickStatuses }

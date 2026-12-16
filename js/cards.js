@@ -1,18 +1,38 @@
-const { FPS, CHOICE_LIMIT, CARD_FX } = require('./core/game')
-const { catalog, cardLevel } = require('./core/card/catalog')
-const rarities = require('./config/rarities')
+const { FPS, CHOICE_LIMIT, CARD_FX, DRAFT_READY, canRefreshDraft } = require('./core/game')
+const { coinText } = require('./core/coins')
+const rules = require('./config/cardRules')
+const { catalog, levelText } = require('./core/card/catalog')
+const { slotOf } = require('./core/card/deck')
+const types = require('./config/cardTypes')
 const { INK, GOLD, PAPER, box, glow, sprite, hasSprite, text, panel } = require('./art')
 const { cards } = catalog
 
 function cardText(id, level) {
-  return `${cards[id].name} · ${cardLevel(id, level).description}`
+  return `${cards[id].name} Lv.${level} · ${levelText(id, level)}`
+}
+
+// 选这张卡会发生什么：同卡升级、替换同槽技能、装入空槽或获得新被动。
+function gainNote(deck, id) {
+  const held = deck.levels[id] || 0
+  if (held) return { label: `升级  Lv.${held} → ${held + 1}`, color: GOLD }
+  const slot = slotOf(id)
+  const old = slot >= 0 && deck.slots[slot]
+  if (old) return { label: `替换 ${cards[old.id].name} Lv.${old.level}`, color: '#ff8a7a' }
+  return { label: slot >= 0 ? `装入${types[cards[id].type].label}槽` : '新被动', color: '#9ee6c4' }
 }
 
 const clamp = n => Math.max(0, Math.min(1, n))
 const ease = n => 1 - (1 - clamp(n)) ** 3
+// 回弹缓动：略微越过终点再收回，用于卡牌翻开。
+const back = n => {
+  const t = clamp(n) - 1
+  return 1 + 2.70158 * t ** 3 + 1.70158 * t ** 2
+}
+// 打开动画各阶段的起始帧与时长（逻辑帧，30 帧 = 1 秒）。
+const OPEN = { veil: 6, flash: 14, title: [2, 8], card: [5, 10, 3] }
 
-function face(c, key, level, footer) {
-  const { name, rarity, color, icon } = cards[key]
+function face(c, key, level, footer, note) {
+  const { name, type, color, icon } = cards[key]
   panel(c, -54, -67, 108, 139, INK, INK)
   panel(c, -53, -68, 106, 136, '#242039', color)
   panel(c, -49, -64, 98, 128, '#19192e', '#49415b')
@@ -24,10 +44,11 @@ function face(c, key, level, footer) {
     box(c, side * 23 - 1, -26, 3, 3, color)
   }
   glow(c, 0, -24, 47, color + '88')
-  text(c, `${rarities[rarity]}  ·  LV. ${level}`, 0, -54, 8, color, 'center', true)
+  text(c, `${types[type].label}  ·  LV. ${level}`, 0, -54, 8, types[type].color, 'center', true)
   sprite(c, icon, 0, -24, 3, color)
-  text(c, name, 0, 6, 14, PAPER, 'center', true)
-  text(c, cardLevel(key, level).description, 0, 24, 9, '#d5cbe2')
+  text(c, name, 0, 4, 14, PAPER, 'center', true)
+  text(c, levelText(key, level), 0, 20, 9, '#d5cbe2')
+  if (note) text(c, note.label, 0, 31, 8, note.color, 'center', true)
   panel(c, -39, 39, 78, 18, color, color)
   text(c, footer, 0, 48, 9, INK, 'center', true)
 }
@@ -81,42 +102,91 @@ function drawDraft(view, app, now) {
   const d = s.draft
   const mine = d.owner === app.slot
   const picked = d.selected >= 0
+  const exchanged = d.selected === 2
   const frame = s.frame + view.motionProgress(s, now)
-  const elapsed = frame - d.opened
+  const elapsed = frame - d.presentedAt
+  const ready = s.frame - d.presentedAt >= DRAFT_READY
   const progress = picked ? clamp((frame - d.chosenAt) / CARD_FX) : 0
   const lift = ease(progress * 3)
+  // 打开动画：遮罩淡入，中线闪光向两侧展开，标题落下，两张卡依次翻开弹起。
+  const stage = (start, length) => picked ? 1 : clamp((elapsed - start) / length)
   view.buttons = []
   c.save()
   c.globalAlpha = 1 - clamp((progress - 0.78) / 0.22)
+  c.save()
+  c.globalAlpha *= ease(stage(0, OPEN.veil))
   box(c, -view.margin, 0, 400 + 2 * view.margin, 224, '#0c0a1ce8')
-  if (picked) burst(c, d.cards[d.selected], progress)
-  text(c, picked ? '强化已生效' : '选择强化卡', 200, 22, 14, GOLD, 'center', true)
-  for (const x of [143, 257]) sprite(c, 'gem', x, 22)
+  c.restore()
+  const flash = stage(0, OPEN.flash)
+  if (flash < 1) {
+    const spread = ease(flash)
+    c.save()
+    c.globalAlpha *= 1 - flash
+    glow(c, 200, 112, 30 + 130 * spread, GOLD + '99')
+    box(c, 200 - 190 * spread, 111, 380 * spread, 2, GOLD)
+    c.restore()
+  }
+  if (exchanged) {
+    glow(c, 200, 108, 60 + ease(progress) * 60, GOLD + '77')
+    sprite(c, 'coin', 200, 98 - ease(progress) * 10, 4, GOLD)
+    text(c, '+' + coinText(rules.draftExchangeGold), 200, 126, 16, GOLD, 'center', true)
+  } else if (picked) burst(c, d.cards[d.selected], progress)
+  const title = ease(stage(...OPEN.title))
+  c.save()
+  c.globalAlpha *= title
+  c.translate(0, -12 * (1 - title))
+  text(c, exchanged ? '金币已到账' : picked ? '强化已生效' : '选择强化卡', 200, 22, 14, GOLD, 'center', true)
+  for (const x of [127, 273]) sprite(c, 'gem', x, 22)
+  text(c, `P${d.owner + 1} · ${coinText(s.players[d.owner].coins)}`, 332, 22, 9, GOLD)
+  c.restore()
+  const [cardStart, cardLength, cardGap] = OPEN.card
   d.cards.forEach((key, i) => {
     const active = i === d.selected
     const side = i ? 1 : -1
-    const entry = picked ? 1 : ease((elapsed - i * 1.5) / 8)
+    const entry = stage(cardStart + i * cardGap, cardLength)
     const x = 200 + side * 63 * (active ? 1 - lift : 1 + lift)
-    const y = 112 + 32 * (1 - entry) - (active ? 5 * lift : 0)
+    const y = 112 + 24 * (1 - ease(entry)) - (active ? 5 * lift : 0)
     const size = active ? 1 + Math.sin(progress * Math.PI) * 0.1 : 1
+    if (!entry) return
     c.save()
-    c.globalAlpha *= entry * (active ? 1 : 1 - lift)
+    c.globalAlpha *= clamp(entry * 3) * (active ? 1 : 1 - lift)
     c.translate(x, y)
-    c.scale(size * (0.7 + entry * 0.3), size)
-    const footer = active ? '已获得' : mine ? `${i + 1}   选取` : `P${d.owner + 1} 选择中`
-    face(c, key, (s.deck.levels[key] || 0) + (active ? 0 : 1), footer)
+    c.scale(size * Math.max(0.02, back(entry)), size)
+    const footer = active ? '已获得' : mine ? '选取' : `P${d.owner + 1} 选择中`
+    const available = key && (s.deck.levels[key] || 0) < cards[key].maxLevel
+    if (active) face(c, key, s.deck.levels[key] || 1, footer)
+    else if (available) face(c, key, (s.deck.levels[key] || 0) + 1, footer, gainNote(s.deck, key))
+    else {
+      panel(c, -53, -68, 106, 136, '#19192e', '#49415b')
+      text(c, key ? '此卡已满级' : '暂无可选卡', 0, -8, 11, '#b8acc9')
+      text(c, '可刷新或兑换金币', 0, 14, 8, GOLD)
+    }
     c.restore()
-    if (mine && !picked && entry > 0.8) {
+    if (mine && !picked && available && ready && entry >= 1) {
       view.buttons.push({ id: `card${i}`, x: x - 53, y: y - 68, w: 106, h: 136 })
     }
   })
-  let tip = '点击卡牌或按 1 / 2 选择'
-  if (picked) tip = cardText(s.lastLoot, s.deck.levels[s.lastLoot])
-  else if (s.players.length > 1) {
-    const seconds = Math.max(1, Math.ceil((CHOICE_LIMIT - elapsed) / FPS))
-    tip = `${mine ? '选一张，全队共享' : `等待 P${d.owner + 1} 选牌`}  ·  ${seconds} 秒后自动选左卡`
+  if (!picked) {
+    const refreshable = canRefreshDraft(s)
+    const afford = s.players[d.owner].coins >= rules.draftRefreshCost
+    const action = (id, label, x, enabled, color) => {
+      panel(c, x, 188, 116, 20, enabled ? '#29233d' : '#181629', enabled ? color : '#49415b')
+      text(c, label, x + 58, 198, 9, enabled ? color : '#847b95', 'center', true)
+      if (mine && ready && enabled) view.buttons.push({ id, x, y: 188, w: 116, h: 20 })
+    }
+    action('refreshCards', refreshable ? `刷新 ${coinText(rules.draftRefreshCost)}${afford ? ' · R' : ' · 不足'}` : '无更多可选卡',
+      78, refreshable && afford, '#9ee6c4')
+    action('exchangeCards', `兑换 +${coinText(rules.draftExchangeGold)} · 3`, 206, true, GOLD)
   }
-  text(c, tip, 200, 202, 10, PAPER)
+  let tip = '可选卡、花钱刷新，或兑换金币'
+  if (exchanged) tip = `P${d.owner + 1} 获得 ${coinText(rules.draftExchangeGold)} · 未选择卡牌`
+  else if (picked) tip = cardText(s.lastLoot, s.deck.levels[s.lastLoot])
+  else if (s.players.length > 1) {
+    const seconds = Math.max(1, Math.ceil((CHOICE_LIMIT - (frame - d.opened)) / FPS))
+    tip = `${mine ? '你为全队选卡' : `等待 P${d.owner + 1} 选卡`} · ${seconds} 秒后兑换金币`
+  }
+  c.globalAlpha *= title
+  text(c, tip, 200, 217, 9, PAPER)
   c.restore()
 }
 

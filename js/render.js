@@ -2,15 +2,18 @@ const { UNIT } = require('./core/fixed')
 const { WIDTH, HEIGHT, FLOORS, DOORS, DIRS } = require('./core/dungeon')
 const { nearby, FPS, presets, starter } = require('./core/game')
 const { shotStats } = require('./core/projectiles')
+const { kindOf, drawScale } = require('./core/enemy/kinds')
 const { INK, GOLD, ICE, PAPER, TEAM, sprite, box, text, panel, glow, titleScene, floorScene } = require('./art')
 const { cardText, drawDraft } = require('./cards')
 const { drawBook, drawPresets } = require('./cardBook')
-const { drawCardBar } = require('./cardBar')
+const { drawCardBar, drawPassives } = require('./cardBar')
+const { coinText } = require('./core/coins')
+const { catalog } = require('./core/card/catalog')
 const { damageNumbers, shakeOnCrit, practiceHud, placementGrid } = require('./practiceView')
 const rules = require('./config/cardRules')
 
 const muted = '#b8acc9'
-const loot = { chest: '打开宝箱 · 两张强化卡选一张', spring: '泉水 · 全队恢复 2', portal: '进入下一层' }
+const loot = { spring: '泉水 · 全队恢复 2', portal: '进入下一层', exchange: `兑换金币 +${rules.draftExchangeGold}金` }
 const kinds = { start: '营地', vault: '秘藏', fight: '回廊', boss: '守门人' }
 const toPixel = n => Math.round(n / UNIT)
 const X = 56
@@ -20,6 +23,59 @@ const pads = { move: [28, 176], aim: [372, 176], dash: [372, 118], use: [372, 63
 function shadow(c, x, y, size = 7) {
   box(c, x - size, y - 1, size * 2, 3, '#100f2077')
   box(c, x - size + 2, y - 2, size * 2 - 4, 5, '#100f2077')
+}
+
+function ring(c, x, y, r, color, width = 1) {
+  c.beginPath()
+  c.strokeStyle = color
+  c.lineWidth = width
+  c.arc(x, y, r, 0, 2 * Math.PI)
+  c.stroke()
+}
+
+// 迫击与爆虫残骸：外圈标出范围，内圈随倒计时扩大，临爆前闪烁。
+function hazards(c, s, t) {
+  for (const h of s.hazards || []) {
+    const x = toPixel(h.x)
+    const y = toPixel(h.y)
+    const progress = Math.min(1, (s.frame - h.start) / Math.max(1, h.at - h.start))
+    c.save()
+    c.globalAlpha = 0.28
+    c.fillStyle = '#ff3d52'
+    c.beginPath()
+    c.arc(x, y, Math.max(1, h.radius * progress), 0, 2 * Math.PI)
+    c.fill()
+    c.globalAlpha = h.at - s.frame < 8 && t % 4 < 2 ? 1 : 0.75
+    ring(c, x, y, h.radius, '#ff5a5f')
+    box(c, x - 3, y, 7, 1, '#ffce8c')
+    box(c, x, y - 3, 1, 7, '#ffce8c')
+    c.restore()
+  }
+}
+
+// 攻击预警：冲锋方向线、引信爆炸范围、召唤出场光圈、首领二阶段光晕。
+function telegraph(c, e, x, y, scale, t) {
+  if (e.phase === 2) glow(c, x, y, 18 * scale, t % 20 < 10 ? '#ff3d5266' : '#ff3d5240')
+  if (e.charge && e.charge.wind > 0) {
+    const ex = x + toPixel(e.charge.x * e.charge.left)
+    const ey = y + toPixel(e.charge.y * e.charge.left)
+    c.save()
+    c.globalAlpha = t % 6 < 3 ? 0.95 : 0.5
+    c.strokeStyle = '#ff5a5f'
+    c.lineWidth = 3 * scale
+    c.beginPath()
+    c.moveTo(x, y)
+    c.lineTo(ex, ey)
+    c.stroke()
+    c.restore()
+  }
+  if (e.fuse) {
+    c.save()
+    c.globalAlpha = t % 4 < 2 ? 0.9 : 0.4
+    ring(c, x, y, e.fuse.radius, '#ff7249')
+    c.restore()
+  }
+  if (e.wake) ring(c, x, y + 4, 4 + e.wake / 2, '#c08cff')
 }
 
 function doors(c, s, room) {
@@ -89,17 +145,32 @@ function actors(c, s, room, local, t, view, now) {
       else sprite(c, item.type, x, y)
     }
   }
+  hazards(c, s, t)
+  for (const coin of s.coins) {
+    const x = toPixel(coin.x)
+    const y = toPixel(coin.y) - ((t + coin.age) % 24 < 12 ? 0 : 1)
+    sprite(c, 'coin', x, y, 1, GOLD)
+  }
   for (const e of room.enemies) {
     const x = toPixel(e.x)
     const y = toPixel(e.y)
-    const scale = e.type === 'warden' ? 2 : 1
+    const scale = drawScale(e)
     shadow(c, x, y + 6 * scale, 6 * scale)
     if (e.hp <= 0) {
       text(c, '···', x, y, 10, muted)
       continue
     }
-    if (e.type === 'dummy') sprite(c, 'dummy', x, y - 2, 1, '#cd8650', false, !!e.hit)
-    else sprite(c, e.type, x, y - (t % 30 < 15 ? 1 : 3), scale, null, false, !!e.hit)
+    telegraph(c, e, x, y, scale, t)
+    const kind = kindOf(e)
+    c.save()
+    if (e.wake) c.globalAlpha = 0.35 + 0.65 * (1 - e.wake / 20)
+    if (e.type === 'dummy' || !kind) sprite(c, 'dummy', x, y - 2, 1, '#cd8650', false, !!e.hit)
+    else {
+      const bob = kind.heavy && !kind.boss ? 0 : (t % 30 < 15 ? 1 : 3)
+      const flash = !!e.hit || (e.fuse && t % 4 < 2)
+      sprite(c, kind.sprite, x, y - bob, scale, null, false, flash)
+    }
+    c.restore()
     if (e.slow || e.frozen) {
       box(c, x - 6 * scale, y + 4 * scale, 12 * scale, 2, '#8ad9ff')
       if (e.frozen) sprite(c, 'crystal', x, y, scale, '#83ddff')
@@ -144,6 +215,7 @@ function actors(c, s, room, local, t, view, now) {
     if (local === i) {
       box(c, -3, -16, 6, 2, ICE)
       box(c, -1, -14, 2, 2, ICE)
+      drawPassives(c, s.deck)
     } else text(c, `P${i + 1}  ${p.hp}`, 0, -15, 7, TEAM[i])
     c.restore()
   })
@@ -151,14 +223,15 @@ function actors(c, s, room, local, t, view, now) {
     c.save()
     c.globalAlpha = (fx.until - s.frame) / 4
     c.beginPath()
-    if (fx.kind === 'splash' || fx.kind === 'blast') {
-      const blast = fx.kind === 'blast'
-      const r = blast ? fx.radius * (1.15 - 0.7 * c.globalAlpha) : rules.splashRadius
-      c.strokeStyle = blast ? GOLD : '#ff874e'
+    if (fx.kind === 'splash' || fx.kind === 'blast' || fx.kind === 'boom' || fx.kind === 'roar') {
+      const burst = fx.kind !== 'splash'
+      const hostile = fx.kind === 'boom' || fx.kind === 'roar'
+      const r = burst ? fx.radius * (1.15 - 0.7 * c.globalAlpha) : rules.splashRadius
+      c.strokeStyle = hostile ? '#ff4a5a' : burst ? GOLD : '#ff874e'
       c.arc(toPixel(fx.x), toPixel(fx.y), r, 0, 2 * Math.PI)
-      if (blast) {
-        c.fillStyle = '#ff672a55'
-        c.fill()
+      if (burst) {
+        c.fillStyle = hostile ? '#ff2a4466' : '#ff672a55'
+        if (fx.kind !== 'roar') c.fill()
         c.lineWidth = 2
       }
     } else {
@@ -353,9 +426,10 @@ class Render {
       this.button('connect', '加入', 226, 163, 80, app.code.length === 4)
     } else if (app.page === 'guide') {
       text(c, '操作指南', 200, 36, 14, GOLD)
-      const lines = ['左侧移动，右侧按住自动射击，拖动瞄准。', '电脑：WASD 移动，J 射击，空格闪避。', '靠近门或宝箱，点交互按钮或按 E。',
-        '点击或按 1 / 2 选卡，全队共享强化。', '金色是秘藏，红色是首领。闯过三层获胜。']
-      lines.forEach((line, i) => text(c, line, 200, 65 + i * 19, 10, PAPER))
+      const lines = ['左侧移动，右侧按住自动射击，拖动瞄准。', '右侧「闪避」短暂无敌，靠近门点交互按钮。',
+        '清场选卡：可花金币刷新，或放弃兑换金币。', '击杀掉落金币，点底部技能槽花钱升级。',
+        '金色是秘藏，红色是首领。闯过三层获胜。']
+      lines.forEach((line, i) => text(c, line, 200, 60 + i * 19, 10, PAPER))
       this.button('back', '知道了', 140, 164, 120, true)
     } else {
       const lobby = app.page === 'lobby'
@@ -379,7 +453,7 @@ class Render {
     const p = s.players[app.slot]
     c.save()
     const alpha = this.motionProgress(s, now)
-    if (s.practice && !app.placing && !app.paused && s.practice.floats.length) {
+    if (!app.placing && !app.paused && s.floats.length) {
       box(c, -this.margin, -3, 400 + 2 * this.margin, 230, INK)
       shakeOnCrit(this, s, alpha)
     }
@@ -390,10 +464,8 @@ class Render {
     }
     doors(c, s, room)
     actors(c, s, room, app.slot, t, this, now)
-    if (s.practice) {
-      if (app.placing) placementGrid(c, s)
-      else damageNumbers(c, s, alpha)
-    }
+    if (app.placing) placementGrid(c, s)
+    else damageNumbers(c, s, alpha)
     c.restore()
     if (s.draft && !app.paused) return drawDraft(this, app, now)
     if (s.practice && !app.paused) {
@@ -418,25 +490,29 @@ class Render {
     }
     text(c, `第 ${s.floor} / ${FLOORS} 层   ·   ${kinds[room.kind]}`, 200, 11, 10, GOLD, 'center', true)
     text(c, room.clear ? '已清场' : `剩余 ${room.enemies.length}`, 292, 11, 9, room.clear ? ICE : '#ff876b')
+    sprite(c, 'coin', 330, 11, 1, GOLD)
+    text(c, coinText(p.coins), 337, 11, 9, GOLD, 'left', true)
     pad(c, pads.move, 23, '移动', muted, app.move && app.move.axis)
     pad(c, pads.aim, 23, '射击', GOLD, app.aim && app.aim.axis)
     pad(c, pads.dash, 18, p.cool ? (p.cool / 30).toFixed(1) : '闪避', p.cool ? muted : ICE)
     const item = nearby(s, p)
     let hint = ''
     if (item) {
-      const label = { door: '进门', spring: '恢复', portal: s.floor === FLOORS ? '离开' : '下层', chest: '开启' }
+      const label = { door: '进门', spring: '恢复', portal: s.floor === FLOORS ? '离开' : '下层' }
       pad(c, pads.use, 19, label[item.type], GOLD)
       if (item.type === 'door') hint = '全队前往 · ' + kinds[s.rooms[room.links[item.dir]].kind]
       else if (item.type === 'portal' && s.floor === FLOORS) hint = '离开地牢'
       else if (item.type === 'spring' && s.players.every(a => a.hp === a.maxHp)) hint = '全队生命已满'
       else hint = loot[item.type]
     } else if (!p.hp) hint = '已倒下 · 等待队友清场复活'
-    else if (s.frame < s.lootUntil) {
-      hint = loot[s.lastLoot] || cardText(s.lastLoot, s.deck.levels[s.lastLoot])
-    } else if (s.deck.slots.length) hint = ''
-    else if (room.clear) hint = room.items.some(i => i.type === 'chest') ? '靠近宝箱 · 开箱选强化卡' :
-      room.kind === 'boss' ? '靠近中央晶石离开' : '靠近发光的门，点击「进门」'
-    else hint = '按住射击自动瞄准 · 拖动手动瞄准'
+    else if (s.upgraded && s.frame - s.upgraded.frame < 60) {
+      const { player, id, level } = s.upgraded
+      hint = `P${player + 1} 升级 ${catalog.cards[id].name} → Lv.${level}`
+    } else if (s.frame < s.lootUntil) {
+      hint = loot[s.lastLoot] || (s.deck.levels[s.lastLoot] ? cardText(s.lastLoot, s.deck.levels[s.lastLoot]) : '')
+    } else if (s.deck.slots.some(Boolean)) hint = ''
+    else if (room.clear) hint = room.kind === 'boss' ? '靠近中央晶石离开' : '靠近发光的门，点击「进门」'
+    else hint = '清场后选择强化卡 · 按住射击自动瞄准'
     drawCardBar(this, app, hint, item ? GOLD : muted)
     if (!app.paused && s.status === 'playing') return
     box(c, 0, 0, 400, 224, '#100f20b8')

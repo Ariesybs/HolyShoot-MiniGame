@@ -59,12 +59,11 @@ function sprite(c, pixels, x, y, scale = 1) {
   }
 }
 
-let pointerDrag = null
-let suppressClick = false
+const count = (list, id) => list.filter(n => n === id).length
 
-function cardButton(id, slot) {
+function cardButton(id, slot = false) {
   const card = cards.get(id)
-  const button = el('button', undefined, slot === undefined ? 'card' : 'slot')
+  const button = el('button', undefined, slot ? 'slot' : 'card')
   button.title = card.detail
   button.type = 'button'
   button.style.setProperty('--accent', library.types[card.type].color)
@@ -72,147 +71,98 @@ function cardButton(id, slot) {
   canvas.width = canvas.height = 12
   sprite(canvas.getContext('2d'), card.pixels, 6, 6)
   button.append(canvas, el('span', card.name))
-  button.onpointerdown = event => startPointerDrag(event, button, id, slot)
   return button
 }
 
-function startPointerDrag(event, button, id, slot) {
-  if (event.button !== 0 || button.disabled || pointerDrag) return
-  // 内嵌浏览器里 HTML5 DnD 经常不可用，改用指针拖拽
-  pointerDrag = {
-    id, slot, button,
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
-    active: false,
-    ghost: null,
-    over: null
-  }
-  button.setPointerCapture?.(event.pointerId)
-  window.addEventListener('pointermove', onPointerDragMove)
-  window.addEventListener('pointerup', onPointerDragEnd)
-  window.addEventListener('pointercancel', onPointerDragEnd)
+// 预设里同一张卡出现的次数即等级；每类武器卡各占一个技能槽。
+function slotEntries() {
+  const list = deck() ? deck().slots : []
+  return library.slotTypes.map(type => {
+    const id = list.find(n => cards.get(n).type === type)
+    return id ? { id, level: count(list, id) } : null
+  })
 }
 
-function onPointerDragMove(event) {
-  const drag = pointerDrag
-  if (!drag || event.pointerId !== drag.pointerId) return
-  const dx = event.clientX - drag.startX
-  const dy = event.clientY - drag.startY
-  if (!drag.active && dx * dx + dy * dy > 25) {
-    drag.active = true
-    suppressClick = true
-    drag.button.classList.add('dragging')
-    const ghost = drag.button.cloneNode(true)
-    ghost.classList.add('ghost')
-    ghost.style.width = drag.button.offsetWidth + 'px'
-    const canvas = ghost.querySelector('canvas')
-    if (canvas) sprite(canvas.getContext('2d'), cards.get(drag.id).pixels, 6, 6)
-    document.body.append(ghost)
-    drag.ghost = ghost
-  }
-  if (!drag.active) return
-  event.preventDefault()
-  drag.ghost.style.transform = `translate(${event.clientX + 8}px, ${event.clientY + 8}px)`
-  const under = document.elementFromPoint(event.clientX, event.clientY)
-  const slotNode = under && under.closest('#slots .slot')
-  if (drag.over && drag.over !== slotNode) drag.over.classList.remove('over')
-  if (slotNode) slotNode.classList.add('over')
-  drag.over = slotNode
+function writeSlots(entries) {
+  deck().slots = entries.flatMap(entry => entry ? Array(entry.level).fill(entry.id) : [])
 }
 
-function onPointerDragEnd(event) {
-  const drag = pointerDrag
-  if (!drag || (event.pointerId != null && event.pointerId !== drag.pointerId)) return
-  window.removeEventListener('pointermove', onPointerDragMove)
-  window.removeEventListener('pointerup', onPointerDragEnd)
-  window.removeEventListener('pointercancel', onPointerDragEnd)
-  drag.button.classList.remove('dragging')
-  drag.button.releasePointerCapture?.(drag.pointerId)
-  if (drag.over) drag.over.classList.remove('over')
-  const under = drag.active ? document.elementFromPoint(event.clientX, event.clientY) : null
-  if (drag.ghost) drag.ghost.remove()
-  pointerDrag = null
-  if (!drag.active) return
-  const slotNode = under && under.closest('#slots .slot')
-  const buffs = under && under.closest('#buffs')
-  if (slotNode && deck()) {
-    const to = [...slotNode.parentNode.children].indexOf(slotNode)
-    if (drag.slot === undefined) add(drag.id, to)
-    else move(drag.slot, to)
-    return
-  }
-  if (buffs && drag.slot === undefined && cards.get(drag.id)?.type === 'passive') {
-    add(drag.id)
-    return
-  }
-  if (buffs && drag.slot === undefined) status('这里只能装备玩家被动', 'error')
-}
-
-function add(id, at) {
+// 与游戏内选卡一致：同卡升一级，同类型的另一张卡替换原卡并回到 1 级。
+function add(id) {
   const card = cards.get(id)
   if (!deck() || !card) return
-  const passive = card.type === 'passive'
-  const slots = passive ? deck().buffs : deck().slots
-  if (slots.length >= (passive ? library.maxBuffs : library.maxSlots)) return status('槽位已满', 'error')
-  if (card.maxLevel && slots.filter(n => n === id).length >= card.maxLevel) {
+  if (card.type === 'passive') {
+    const buffs = deck().buffs
+    if (count(buffs, id) >= card.maxLevel) return status(`${card.name} 已达到等级上限`, 'error')
+    if (buffs.length >= library.maxBuffs) return status('玩家被动已满', 'error')
+    snapshot()
+    buffs.push(id)
+    return render()
+  }
+  const entries = slotEntries()
+  const slot = library.slotTypes.indexOf(card.type)
+  const entry = entries[slot]
+  if (entry && entry.id === id && entry.level >= card.maxLevel) {
     return status(`${card.name} 已达到等级上限`, 'error')
   }
   snapshot()
-  if (passive) slots.push(id)
-  else {
-    selected = Math.min(at, slots.length)
-    slots.splice(selected, 0, id)
-  }
+  entries[slot] = entry && entry.id === id ? { id, level: entry.level + 1 } : { id, level: 1 }
+  writeSlots(entries)
+  selected = slot
   render()
 }
 
-function move(from, to) {
-  const slots = deck().slots
-  to = Math.min(to, slots.length - 1)
-  if (!Number.isInteger(from) || from < 0 || from >= slots.length || from === to || to < 0) return
+function changeLevel(delta) {
+  const entries = slotEntries()
+  const entry = entries[selected]
+  if (!entry) return
+  const level = entry.level + delta
+  if (level > cards.get(entry.id).maxLevel) return
   snapshot()
-  slots.splice(to, 0, slots.splice(from, 1)[0])
-  selected = to
+  entries[selected] = level > 0 ? { id: entry.id, level } : null
+  writeSlots(entries)
   render()
 }
 
 function renderSlots() {
-  const slots = deck() ? deck().slots : []
-  $('capacity').textContent = `${slots.length} / ${library.maxSlots}`
+  const entries = slotEntries()
+  $('capacity').textContent = `${entries.filter(Boolean).length} / ${entries.length}`
   $('slots').replaceChildren()
-  for (let i = 0; i < library.maxSlots; i++) {
-    const number = String(i + 1).padStart(2, '0')
-    const button = slots[i] ? cardButton(slots[i], i) : el('button', number, 'slot empty')
-    button.type = 'button'
-    if (slots[i]) {
-      button.append(el('small', number))
-      button.classList.toggle('selected', selected === i)
-      button.onclick = () => {
-        if (suppressClick) { suppressClick = false; return }
-        selected = i
-        renderSlots()
-      }
+  entries.forEach((entry, i) => {
+    const type = library.types[library.slotTypes[i]]
+    let button
+    if (entry) {
+      button = cardButton(entry.id, true)
+      button.append(el('small', `${type.label} · Lv${entry.level}`))
+    } else {
+      button = el('button', type.label + '槽', 'slot empty')
+      button.style.setProperty('--accent', type.color)
     }
-    button.dataset.slot = String(i)
+    button.type = 'button'
+    button.classList.toggle('selected', selected === i)
+    button.onclick = () => {
+      selected = i
+      renderSlots()
+    }
     $('slots').append(button)
-  }
-  const card = cards.get(slots[selected])
-  $('focus').textContent = '选择槽位查看说明，或从下方卡库开始构筑'
+  })
+  const entry = entries[selected]
+  const card = entry && cards.get(entry.id)
+  $('focus').textContent = '选择技能槽查看说明，或从下方卡库点击装入'
   if (card) {
-    const title = el('b', card.name)
+    const title = el('b', `${card.name} Lv${entry.level}`)
     title.style.color = card.color
-    $('focus').replaceChildren(title, card.detail)
+    $('focus').replaceChildren(title, card.levels[entry.level - 1])
   }
-  $('left').disabled = !card || selected === 0
-  $('right').disabled = !card || selected === slots.length - 1
+  $('left').disabled = !card
+  $('right').disabled = !card || entry.level >= card.maxLevel
   $('remove').disabled = !card
-  $('clear').disabled = !slots.length
+  $('clear').disabled = !entries.some(Boolean)
 }
 
 function renderBuffs() {
   const buffs = deck() ? deck().buffs : []
-  $('buffCount').textContent = `${buffs.length} / ${library.maxBuffs}`
+  $('buffCount').textContent = `${buffs.length} / ${library.maxBuffs} 级`
   $('buffs').replaceChildren()
   if (!buffs.length) $('buffs').append(el('small', '从卡牌库选择被动卡，自动装备到玩家身上'))
   for (const id of new Set(buffs)) {
@@ -221,8 +171,8 @@ function renderBuffs() {
     const canvas = el('canvas')
     canvas.width = canvas.height = 12
     sprite(canvas.getContext('2d'), card.pixels, 6, 6)
-    button.title = card.detail
-    button.append(canvas, `${card.name} ×${buffs.filter(n => n === id).length}  −`)
+    button.title = card.levels[count(buffs, id) - 1]
+    button.append(canvas, `${card.name} Lv${count(buffs, id)}  −`)
     button.onclick = () => {
       snapshot()
       buffs.splice(buffs.lastIndexOf(id), 1)
@@ -234,19 +184,21 @@ function renderBuffs() {
 
 function renderLibrary() {
   const query = $('search').value.trim()
+  const entries = slotEntries()
   $('cards').replaceChildren()
   for (const card of cards.values()) {
     if (filter && card.type !== filter) continue
     if (![card.name, card.description, card.detail].some(value => value.includes(query))) continue
     const button = cardButton(card.id)
-    const list = deck() && (card.type === 'passive' ? deck().buffs : deck().slots)
-    const count = list ? list.filter(id => id === card.id).length : 0
-    if (count) button.append(el('small', '×' + count))
-    button.disabled = !deck() || (card.maxLevel > 0 && count >= card.maxLevel)
-    button.onclick = () => {
-      if (suppressClick) { suppressClick = false; return }
-      add(card.id, deck().slots.length)
+    const slot = library.slotTypes.indexOf(card.type)
+    const held = deck() ? count(slot < 0 ? deck().buffs : deck().slots, card.id) : 0
+    if (held) button.append(el('small', 'Lv' + held))
+    else if (slot >= 0 && entries[slot]) {
+      button.append(el('small', '替换'))
+      button.title = `替换「${cards.get(entries[slot].id).name}」 · ${card.detail}`
     }
+    button.disabled = !deck() || held >= card.maxLevel
+    button.onclick = () => add(card.id)
     $('cards').append(button)
   }
   $('matches').textContent = $('cards').childElementCount + ' 张'
@@ -283,36 +235,24 @@ function addDeck(source) {
 }
 
 function planView(plan) {
-  $('rounds').textContent = `${plan.length} 轮循环`
+  $('rounds').textContent = `伤害 ${plan.damage} · 间隔 ${plan.interval} 帧` + (plan.copies > 1 ? ` · ${plan.copies} 发` : '')
   $('plan').replaceChildren()
-  for (const [i, groups] of plan.entries()) {
-    const round = el('div', undefined, 'round')
-    round.append(el('small', `ROUND  ${String(i + 1).padStart(2, '0')}`))
-    for (const group of groups) {
-      for (const [branch, positions] of group.spells.entries()) {
-        if (branch) round.append(el('span', '＋'))
-        const spell = el('span')
-        spell.textContent = positions.map(n => cards.get(deck().slots[n]).name).join(' → ')
-        spell.style.color = cards.get(deck().slots[positions[0]]).color
-        round.append(spell)
-      }
-      if (group.trigger) round.append(el('em', '↳ ' + cards.get(group.trigger).name + ' ↓'))
-    }
-    $('plan').append(round)
-  }
-  const combos = new Set()
-  for (const groups of plan) {
-    for (const group of groups) {
-      for (const positions of group.spells) {
-        const ids = positions.map(n => deck().slots[n])
-        if (ids.includes(1601) && ids.includes(1603)) combos.add(ids.indexOf(1601) < ids.indexOf(1603)
-          ? '引燃爆破 · 首击爆炸伤害翻倍' : '先爆后燃 · 首击需目标已有灼烧才增伤')
-        if (ids.includes(1602) && ids.includes(1604)) combos.add(ids.indexOf(1602) < ids.indexOf(1604)
-          ? '孢子电网 · 首击可向周围传导' : '先电后染 · 目标已有感染才会传导')
-      }
-    }
-  }
-  for (const label of combos) $('plan').append(el('p', label, 'combo'))
+  plan.slots.forEach((entry, i) => {
+    const row = el('div', undefined, 'round')
+    row.append(el('small', library.types[library.slotTypes[i]].label))
+    if (entry) {
+      const card = cards.get(entry.id)
+      const name = el('span', `${card.name} Lv${entry.level}`)
+      name.style.color = card.color
+      row.append(name, el('em', entry.text))
+    } else row.append(el('span', '空'))
+    $('plan').append(row)
+  })
+  if (!plan.passives.length) return
+  const row = el('div', undefined, 'round')
+  row.append(el('small', library.types.passive.label))
+  for (const entry of plan.passives) row.append(el('span', `${cards.get(entry.id).name} Lv${entry.level}`))
+  $('plan').append(row)
 }
 
 function replay() {
@@ -329,8 +269,8 @@ function requestPreview() {
   $('rounds').textContent = ''
   $('pause').disabled = $('replay').disabled = true
   drawArena()
-  if (!deck() || !deck().slots.length) {
-    $('plan').textContent = deck() ? '先放一张基础弹，试试「普通弹 → 灼烧 → 击中爆炸」。' : '请先新建一套牌组。'
+  if (!deck() || (!deck().slots.length && !deck().buffs.length)) {
+    $('plan').textContent = deck() ? '从卡牌库点击装入技能槽，试试「火球 + 击中爆炸 + 环形散射」。' : '请先新建一套牌组。'
     return
   }
   $('plan').textContent = '正在解析…'
@@ -388,7 +328,7 @@ function drawArena(frame) {
   }
   for (const [x, y, id, size, child] of frame.shots) {
     const r = size + (child ? 1 : 2)
-    ctx.fillStyle = cards.get(id).color
+    ctx.fillStyle = cards.has(id) ? cards.get(id).color : '#fff2ce'
     ctx.fillRect(x - r, y - r, r * 2, r * 2)
     ctx.fillStyle = '#fff8e5'
     ctx.fillRect(x - 1, y - 1, 2, 2)
@@ -410,7 +350,6 @@ function animate(now) {
     const frame = frames[Math.floor(elapsed * fps / 1000) % frames.length]
     if (lastFrame !== frame) {
       drawArena(frame)
-      document.querySelectorAll('.round').forEach((row, i) => row.classList.toggle('active', i === frame.round))
       lastFrame = frame
     }
   }
@@ -464,12 +403,14 @@ function bind() {
     selected = -1
     render()
   }
-  $('left').onclick = () => move(selected, selected - 1)
-  $('right').onclick = () => move(selected, selected + 1)
+  $('left').onclick = () => changeLevel(-1)
+  $('right').onclick = () => changeLevel(1)
   $('remove').onclick = () => {
+    const entries = slotEntries()
+    if (!entries[selected]) return
     snapshot()
-    deck().slots.splice(selected, 1)
-    selected = Math.min(selected, deck().slots.length - 1)
+    entries[selected] = null
+    writeSlots(entries)
     render()
   }
   $('clear').onclick = () => { snapshot(); deck().slots = []; selected = -1; render() }

@@ -1,6 +1,7 @@
 const { UNIT } = require('./core/fixed')
 const { WIDTH, HEIGHT } = require('./core/dungeon')
-const { MAX_DUMMIES, FLOAT_FRAMES } = require('./core/practice')
+const { MAX_DUMMIES } = require('./core/practice')
+const { FLOAT_FRAMES } = require('./core/hits')
 const { GOLD, ICE, PAPER, INK, text, box, sprite } = require('./art')
 const { drawCardBar } = require('./cardBar')
 const ScreenShake = require('./screenShake')
@@ -8,7 +9,7 @@ const ScreenShake = require('./screenShake')
 const critShake = new ScreenShake()
 
 function shakeOnCrit(view, s, alpha) {
-  const floats = s.practice.floats
+  const floats = s.floats
   // 只采样最近一次暴击，避免密集弹幕将位移叠加到不可控的幅度。
   for (let i = floats.length - 1; i >= 0; i--) {
     const elapsed = s.frame + alpha - floats[i].frame
@@ -40,7 +41,7 @@ function damagePose(f, age) {
 }
 
 function damageNumbers(c, s, alpha) {
-  for (const f of s.practice.floats) {
+  for (const f of s.floats) {
     const age = (s.frame + alpha - f.frame) / FLOAT_FRAMES
     const pose = damagePose(f, age)
     const size = f.crit ? 16 : 10
@@ -77,16 +78,16 @@ function practiceHud(view, app) {
   if (app.placing) {
     text(c, `点空地放置，点木偶移除  ·  ${count}/${MAX_DUMMIES}`, 200, 215, 10, GOLD)
   } else {
-    view.button('presets', '牌组', 4, 103, 44, !!s.deck.sequence, 22)
+    view.button('presets', '牌组', 4, 103, 44, false, 22)
     sprite(c, 'heart', 14, 137)
     text(c, `${p.hp}/${p.maxHp}`, 34, 137, 9, PAPER)
     if (p.shield) {
       sprite(c, 'shield', 15, 148, 1, '#89caff')
       text(c, String(p.shield), 32, 148, 8, ICE)
     }
-    text(c, s.deck.sequence ? `${s.deck.sequence.count} 序` : `${s.deck.slots.length} 张`, 26, 212, 9, ICE)
     view.button('loadout', '配卡', 352, 201, 44, true, 18)
-    const hint = !count ? '点击「木偶」摆放目标' : !s.deck.slots.length ? 'P 顺序牌组  ·  B 自由配卡' : ''
+    const empty = !s.deck.slots.some(Boolean) && !s.deck.passives.length
+    const hint = !count ? '点击「木偶」摆放目标' : empty ? '「牌组」载入预设  ·  「配卡」装入技能槽' : ''
     drawCardBar(view, app, hint)
   }
 }

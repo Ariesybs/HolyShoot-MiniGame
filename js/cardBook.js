@@ -1,8 +1,7 @@
-const { catalog, cardLevel } = require('./core/card/catalog')
+const { catalog, levelText, SLOT_TYPES } = require('./core/card/catalog')
+const { slotOf } = require('./core/card/deck')
 const types = require('./config/cardTypes')
-const rarities = require('./config/rarities')
 const { INK, GOLD, PAPER, ICE, box, text, panel, glow, sprite } = require('./art')
-const { MAX_SLOTS } = require('./core/practice')
 
 const PAGE_SIZE = 9
 const groups = Object.keys(types).map(type => ({
@@ -40,10 +39,9 @@ function wrapDetail(value) {
 function details(view, id, t, deck) {
   const c = view.c
   const card = catalog.cards[id]
-  const { color, icon, name, rarity, maxLevel, weight } = card
+  const { color, icon, name, type, maxLevel, weight } = card
   const level = deck && deck.levels[id] || 0
-  const locked = level && deck.sequence && deck.slots.lastIndexOf(id) < deck.sequence.count
-  const description = cardLevel(id, Math.max(1, level)).description
+  const description = levelText(id, Math.max(1, level))
   panel(c, 237, 64, 150, 148, '#201c34', color)
   panel(c, 240, 67, 144, 142, '#17162b', '#403553')
   glow(c, 312, 91, 41, color + '88')
@@ -53,15 +51,17 @@ function details(view, id, t, deck) {
   }
   sprite(c, icon, 312, 91 + Math.round(Math.sin(t / 22)), 4, color)
   text(c, name, 312, 120, 14, PAPER, 'center', true)
-  text(c, `${rarities[rarity]}  ·  ${maxLevel ? `最高 ${maxLevel} 级` : '不限等级'}`, 312, 136, 9, color)
-  const lines = wrapDetail((locked && card.sequenceTip) || card.detail || description)
+  text(c, `${types[type].label}  ·  最高 ${maxLevel} 级`, 312, 136, 9, types[type].color)
+  const lines = wrapDetail(card.detail || description)
   lines.forEach((line, i) => text(c, line, 312, 153 + i * 12, 9, '#dcd7ee'))
   if (deck) {
-    const full = (maxLevel && level >= maxLevel) || deck.slots.length >= MAX_SLOTS
-    if (locked) {
-      text(c, '预设', 263, 196, 9, GOLD)
-    } else if (level) view.button('subtract', '−', 244, 185, 38, false, 20)
-    text(c, `LV. ${level}`, 312, 196, 10, ICE)
+    const full = level >= maxLevel
+    const slot = slotOf(id)
+    const old = !level && slot >= 0 && deck.slots[slot]
+    if (level) view.button('subtract', '−', 244, 185, 38, false, 20)
+    // 同槽已有其他技能时，「+」会替换它。
+    if (old) text(c, `替换 ${catalog.cards[old.id].name}`, 312, 196, 9, '#ff8a7a')
+    else text(c, `LV. ${level}`, 312, 196, 10, ICE)
     if (!full) view.button('add', '+', 342, 185, 38, true, 20)
     else text(c, '已满', 361, 196, 9, GOLD)
   } else {
@@ -78,7 +78,7 @@ function drawBook(view, book, t, deck) {
     view.button('done', '完成', 13, 6, 48, true, 21)
     view.button('emptyDeck', '清空', 69, 6, 48, false, 21)
     text(c, group.type === 'passive' ? '玩家被动' : '武器配卡', 176, 18, 14, PAPER, 'center', true)
-    text(c, `已装 ${deck.slots.length} / ${MAX_SLOTS}`, 253, 18, 10, GOLD)
+    text(c, `技能 ${deck.slots.filter(Boolean).length} / ${SLOT_TYPES.length}  ·  被动 ${deck.passives.length}`, 262, 18, 10, GOLD)
   } else {
     view.button('back', '‹ 返回', 13, 6, 48, false, 21)
     sprite(c, 'gem', 134, 18)
@@ -108,7 +108,7 @@ function drawBook(view, book, t, deck) {
       glow(c, x + 34, y + h / 2, 29, card.color + '45')
     }
     sprite(c, card.icon, x + 34, y + h / 2 - 7, h > 50 ? 3 : 2, card.color)
-    if (deck && deck.levels[id]) text(c, `×${deck.levels[id]}`, x + 64, y + 8, 8, ICE, 'right', true)
+    if (deck && deck.levels[id]) text(c, `Lv${deck.levels[id]}`, x + 64, y + 8, 8, ICE, 'right', true)
     text(c, card.name, x + 34, y + h / 2 + (h > 50 ? 16 : 11), 10, active ? PAPER : '#d3cce3')
     view.buttons.push({ id: `inspect:${id}`, x, y, w: 68, h })
   })
@@ -127,17 +127,20 @@ function drawPresets(view, presets, page) {
   view.button('done', '返回', 12, 7, 46, false, 20)
   text(c, '武器牌组', 200, 17, 15, GOLD, 'center', true)
   view.button('freeDeck', '清空配卡', 321, 7, 67, false, 20)
-  text(c, '基础弹 → 效果  ·  从左到右  ·  玩家被动独立生效', 200, 39, 9, ICE)
+  text(c, '基础 · 修饰 · 数量 · 触发各占一槽  ·  被动另计', 200, 39, 9, ICE)
   presets.slice(start, start + 4).forEach(({ name, slots, buffs }, i) => {
     const y = 51 + i * 35
     panel(c, 12, y, 376, 31, '#211e34', '#655578')
     text(c, name, 20, y + 10, 10, PAPER, 'left', true)
-    text(c, `玩家被动 ×${buffs.length}`, 20, y + 22, 8, types.passive.color, 'left')
-    slots.forEach((id, j) => {
+    text(c, `玩家被动 ×${new Set(buffs).size}`, 20, y + 22, 8, types.passive.color, 'left')
+    // 预设里重复的卡表示等级。
+    Array.from(new Set(slots)).forEach((id, j) => {
       const card = catalog.cards[id]
-      const x = 151 + j * 15
+      const level = slots.filter(n => n === id).length
+      const x = 151 + j * 22
       sprite(c, card.icon, x, y + 14, 1, card.color)
       box(c, x - 5, y + 23, 10, 2, types[card.type].color)
+      if (level > 1) text(c, String(level), x + 8, y + 18, 7, GOLD, 'center', true)
     })
     view.buttons.push({ id: `preset:${start + i}`, x: 12, y, w: 376, h: 31 })
   })

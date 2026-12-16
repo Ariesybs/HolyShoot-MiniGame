@@ -31,17 +31,17 @@
           <input id="name" maxlength="12" placeholder="牌组名称" aria-label="牌组名称">
           <button id="undo" class="push">撤销</button><button id="clear">清空武器</button>
         </div>
-        <div class="row sub"><h2>武器牌序</h2><span class="counter" id="capacity"></span>
-          <span class="push">先放基础弹，再加效果。按住拖动调序，或用 ← →。从左到右循环。</span>
+        <div class="row sub"><h2>武器技能槽</h2><span class="counter" id="capacity"></span>
+          <span class="push">基础、修饰、数量、触发各一张。点卡库装入，同卡升级，同类替换。</span>
         </div>
         <div id="slots"></div>
         <div class="row inspector">
           <span id="focus">选择槽位查看说明</span>
-          <button id="left" class="push" aria-label="左移">←</button>
-          <button id="right" aria-label="右移">→</button><button id="remove">移除</button>
+          <button id="left" class="push" aria-label="降一级">− 级</button>
+          <button id="right" aria-label="升一级">＋ 级</button><button id="remove">移除</button>
         </div>
         <div class="row buffs-head"><h2>玩家被动</h2><small id="buffCount"></small>
-          <small class="push">不占武器槽 · 点击移除一级</small>
+          <small class="push">不占技能槽 · 可叠加升级 · 点击降一级</small>
         </div>
         <div id="buffs" class="row"></div>
       </section>
@@ -57,7 +57,7 @@
           <div class="row"><h2>模拟练习场</h2><small>5 秒 · 无暴击</small>
             <button id="pause" class="push">暂停</button><button id="replay">重播</button>
           </div>
-          <canvas id="arena" width="576" height="320" aria-label="顺序施法模拟画面"></canvas>
+          <canvas id="arena" width="576" height="320" aria-label="武器模拟画面"></canvas>
           <div class="stats">
             <div>平均秒伤<strong id="dps">—</strong></div>
             <div>总伤害<strong id="total">—</strong></div>
@@ -68,17 +68,16 @@
         <section class="pane flow">
           <div class="row"><h2>武器解析</h2><small id="rounds"></small></div>
           <div id="plan" aria-live="polite"></div>
-          <details><summary>组合规则</summary>
-            <p>每张基础卡开始一个分支，后面的效果只强化它，直到下一张基础卡或触发卡。普通弹 → 灼烧 → 火球 → 电击，表示普通弹灼烧，火球电击。</p>
-            <p>命中效果按排列顺序生效。先灼烧再爆炸，首击即可增伤；先感染再电击，首击即可向附近敌人传导。</p>
-            <p>双重、三重施法放在本轮第一张基础弹后，合并后续分支同时发射。不足时复制本轮第一弹。激光直接发射贯穿光束。</p>
-            <p>触发卡放在完整一轮与下一轮之间。每颗主弹满足条件时释放下一轮一次，载荷不再独立轮射。最多连续触发 4 层。定时法术需要足够的飞行时间。</p>
-            <p>被动直接作用于玩家。开箱或练习场另加的武器卡强化整把武器。保存后重新编译微信客户端，在练习场按 P 试用；联机请同步重启游戏服务。</p>
+          <details><summary>技能规则</summary>
+            <p>武器由四个技能槽组成：基础决定弹种，修饰改变弹道或附加命中效果，数量决定每次施法的弹丸数，触发在满足条件时自动追加弹丸。</p>
+            <p>开箱拿到同一张卡升一级；拿到同类型的另一张卡会替换原技能，等级回到 1。满级的卡不再出现在宝箱里。</p>
+            <p>每张卡前几级叠加效果，之后每级只提高武器伤害。击杀敌人掉落金币，可在技能栏随时花钱升级。</p>
+            <p>被动直接作用于玩家，不占技能槽，可叠加升级。保存后重新编译微信客户端，在练习场按 P 试用；联机请同步重启游戏服务。</p>
           </details>
         </section>
       </aside>
     </div>
-    <footer>本地项目 · js/config/decks.js　/　Ctrl + S 保存全部牌组　·　Ctrl + Z 撤销　·　Delete 移除选中卡</footer>
+    <footer>本地项目 · js/config/decks.js　/　Ctrl + S 保存全部牌组　·　Ctrl + Z 撤销　·　Delete 移除选中技能</footer>
   </main>
 </body>
 </html>

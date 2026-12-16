@@ -1,5 +1,6 @@
 const { px } = require('./fixed')
 const { drawCards } = require('./card/catalog')
+const { createEnemy, pickType } = require('./enemy/kinds')
 
 const WIDTH = 288
 const HEIGHT = 160
@@ -38,13 +39,10 @@ function layout(room, rand, floor, count) {
     const enemies = boss ? 1 : 2 + floor + rand(3) + count - 1
     cells.push(point(24, 18), point(264, 142), point(24, 142), point(264, 18),
       point(116, 18), point(172, 142), point(116, 142), point(172, 18))
+    // 怪物种类按 js/config/enemies.js 的分层权重抽取，首领生命随人数缩放。
     for (let i = 0; i < enemies; i++) {
-      const type = boss ? 'warden' : rand(3) ? 'wisp' : 'eye'
-      const hp = (boss ? 38 + 18 * floor : (type === 'eye' ? 5 : 3) + floor) *
-        (boss ? count : 1)
-      room.enemies.push({
-        ...take(cells, rand), id: i, type, hp, maxHp: hp, hit: 0, cooldown: 35 + rand(38)
-      })
+      const type = boss ? 'warden' : pickType(rand, floor)
+      room.enemies.push(createEnemy(type, take(cells, rand), i, floor, 35 + rand(38), boss ? count : 1))
     }
   }
   if (room.kind === 'boss') {

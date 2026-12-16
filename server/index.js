@@ -1,6 +1,6 @@
 const { randomInt } = require('node:crypto')
 const { WebSocketServer, WebSocket } = require('ws')
-const { createAdventure, FPS, validInput, FIRE, IDLE } = require('../js/core/game')
+const { createAdventure, FPS, validInput, FIRE, IDLE, UPGRADE } = require('../js/core/game')
 const { VERSION, CARD_HASH, packFrame } = require('../js/core/sync')
 
 function send(ws, packet) {
@@ -18,10 +18,11 @@ function lobby(room) {
   }))
 }
 
-// 在组帧边界采样最新方向，锁存两个采样点之间的短按。
+// 在组帧边界采样最新方向，锁存两个采样点之间的短按；升级指令排队，每帧执行一次。
 function sample(ws) {
   const v = ws.age++ < 8 ? ws.input.slice() : IDLE.slice()
   v[4] = (v[4] & FIRE) | ws.pressed
+  v[UPGRADE] = ws.upgrades.shift() || 0
   ws.pressed = 0
   return v
 }
@@ -72,11 +73,12 @@ function serve(port = 8787) {
       ws.age = 0
       ws.input = msg.input
       ws.pressed |= msg.input[4]
+      if (msg.input[UPGRADE] && ws.upgrades.length < 8) ws.upgrades.push(msg.input[UPGRADE])
     }
   }
 
   wss.on('connection', ws => {
-    Object.assign(ws, { alive: true, connected: Date.now(), seq: -1, input: IDLE, age: 0, pressed: 0 })
+    Object.assign(ws, { alive: true, connected: Date.now(), seq: -1, input: IDLE, age: 0, pressed: 0, upgrades: [] })
     ws.on('pong', () => { ws.alive = true })
     ws.on('error', () => ws.terminate())
     ws.on('message', raw => {

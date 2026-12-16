@@ -1,12 +1,10 @@
 const { px, distance2 } = require('./fixed')
 const { WIDTH, HEIGHT, point } = require('./dungeon')
 const { catalog } = require('./card/catalog')
-const { compileDeck, equipDeck } = require('./card/deck')
+const { compileDeck, equipDeck, gain, lose } = require('./card/deck')
 const { compilePreset } = require('./card/presets')
 
 const MAX_DUMMIES = 12
-const MAX_SLOTS = 64
-const FLOAT_FRAMES = 26
 const CRIT_MODES = [5, 1, 0]
 
 function dummy(id, x, y) {
@@ -31,11 +29,14 @@ function setupPractice(s, fps) {
 function resetPractice(s) {
   const lab = s.practice
   Object.assign(lab, {
-    hits: 0, total: 0, dps: 0, cleared: false, floats: [], history: new Array(lab.fps).fill(0)
+    hits: 0, total: 0, dps: 0, cleared: false, history: new Array(lab.fps).fill(0)
   })
   s.kills = 0
+  s.hits = 0
+  s.floats = []
   s.shots = []
   s.traces = []
+  s.hazards = []
   const p = s.players[0]
   Object.assign(p, { hp: p.maxHp, safe: 0, hit: 0, cool: 0, reload: 0, dash: 0,
     shield: p.buffs.shield || 0, casts: 0, drainHits: 0 })
@@ -53,32 +54,18 @@ function loadPreset(s, preset) {
   replaceDeck(s, preset ? compilePreset(preset.slots, preset.buffs) : compileDeck())
 }
 
-function reorderSequence(s, from, to) {
-  const count = s.deck.sequence && s.deck.sequence.count
-  if (!count) return
-  if (!Number.isInteger(from) || !Number.isInteger(to)) return
-  if (from < 0 || to < 0 || from >= count || to >= count || from === to) return
-  const slots = s.deck.slots.slice()
-  const [card] = slots.splice(from, 1)
-  slots.splice(to, 0, card)
-  replaceDeck(s, compileDeck(slots, catalog, count, false))
-}
-
+// 增加与选卡规则相同：同卡升一级，同槽另一张卡替换原卡；减少时降一级，0 级移除。
 function editDeck(s, id, change) {
   if (!change) return loadPreset(s, null)
-  const slots = s.deck.slots.slice()
-  const ordered = s.deck.sequence ? s.deck.sequence.count : 0
+  if (!catalog.pool.includes(id)) return
+  const level = s.deck.levels[id] || 0
   if (change > 0) {
-    if (!catalog.pool.includes(id) || slots.length >= MAX_SLOTS) return
-    const cap = catalog.cards[id].maxLevel
-    if (cap && s.deck.levels[id] >= cap) return
-    slots.push(id)
+    if (level >= catalog.cards[id].maxLevel) return
+    replaceDeck(s, compileDeck(gain(s.deck, id).loadout))
   } else {
-    const i = slots.lastIndexOf(id)
-    if (i < ordered) return
-    slots.splice(i, 1)
+    if (!level) return
+    replaceDeck(s, compileDeck(lose(s.deck, id)))
   }
-  replaceDeck(s, compileDeck(slots, catalog, ordered))
 }
 
 function placeDummy(s, x, y) {
@@ -99,31 +86,13 @@ function placeDummy(s, x, y) {
   resetPractice(s)
 }
 
-function practiceHit(s, e, damage) {
+// 暴击与飘字由 hits.js 结算，这里只累计练习场统计（amount 为暴击后的伤害）。
+function practiceHit(s, amount) {
   const lab = s.practice
   lab.hits++
-  const crit = lab.critEvery > 0 && lab.hits % lab.critEvery === 0
-  const amount = crit ? damage * 2 : damage
   lab.total += amount
   lab.dps += amount
   lab.history[s.frame % lab.fps] += amount
-  // 同一帧同一木偶的同类伤害合并，避免密集弹幕完全遮挡数字。
-  let lane = lab.hits % 3 - 1
-  for (let i = lab.floats.length - 1; i >= 0; i--) {
-    const f = lab.floats[i]
-    if (f.frame !== s.frame) break
-    if (f.id !== e.id) continue
-    if (f.crit === crit) {
-      f.amount += amount
-      return amount
-    }
-    // 同帧的普通与暴击数字分居木偶两侧。
-    f.lane = f.crit ? 1 : -1
-    lane = -f.lane
-  }
-  if (lab.floats.length >= 48) lab.floats.shift()
-  lab.floats.push({ id: e.id, x: e.x, y: e.y, amount, crit, frame: s.frame, lane })
-  return amount
 }
 
 function practiceTick(s) {
@@ -131,7 +100,6 @@ function practiceTick(s) {
   const i = s.frame % lab.fps
   lab.dps -= lab.history[i]
   lab.history[i] = 0
-  lab.floats = lab.floats.filter(f => s.frame - f.frame < FLOAT_FRAMES)
   const enemies = s.rooms[0].enemies
   for (let j = 0; j < enemies.length; j++) {
     const e = enemies[j]
@@ -156,6 +124,6 @@ function practiceClear(s) {
 }
 
 module.exports = {
-  setupPractice, resetPractice, loadPreset, editDeck, reorderSequence, placeDummy, practiceHit, practiceTick, practiceClear,
-  MAX_DUMMIES, MAX_SLOTS, FLOAT_FRAMES, CRIT_MODES
+  setupPractice, resetPractice, loadPreset, editDeck, placeDummy, practiceHit, practiceTick, practiceClear,
+  MAX_DUMMIES, CRIT_MODES
 }

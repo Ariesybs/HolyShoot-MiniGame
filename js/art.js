@@ -44,6 +44,8 @@ const sprites = {
   dodge: ['....bbb', '...bbbw', '..b..w.', '.bb.w..', 'bb.w...', '..w....', '.w.....'],
   shield: ['...w...', '.wwbww.', 'wbbbbbw', 'wbbbcbw', '.wbbcw.', '..wbw..', '...w...'],
   clover: ['.bb.bb.', 'bwbbbwb', '.bbbbb.', '..bwb..', '.bbbbb.', 'bwbbbwb', '.bb.bb.'],
+  stone: ['...w...', '..wbb..', '.wbbbb.', 'wbbgbbb', '.bbbbc.', '..bbc..', '...c...'],
+  coin: ['.kkkk.', 'kbwwbk', 'kwbbck', 'kwbbck', 'kbccbk', '.kkkk.'],
   hero: [
     '......kkkkkkk...',
     '....kkaaaaaabk..',
@@ -70,6 +72,25 @@ const sprites = {
     '.....kkk.....', '...kkvvvkk...', '.kkvuuvuuvkk.', 'kvvvkkkkkvvvk',
     'kkvkwwwwwkvkk', '.kvkwrrrwkvk.', 'kkvkwrkrwkvkk', 'kcvkwrrrwkvck',
     '.kckwwwwwkck.', '..kvkkkkkvk..', '...kkvvvkk...', '.....kkk.....'
+  ],
+  charger: [
+    'k...........k', 'gk.........kg', '.gkkkkkkkkkg.', '.krrrrrrrrrk.',
+    'krrkwkrkwkrrk', 'krrkkkrkkkrrk', 'krorrrrrrrork', '.krrdwdwdrrk.',
+    '..krrrrrrrk..', '.kok.kkk.kok.', '.kk.......kk.'
+  ],
+  turret: [
+    '.....k.....', '....kuk....', '...kuwuk...', '..kuvwvuk..', '..kvvuvvk..',
+    '...kvuvk...', '....kvk....', '..kkkkkkk..', '.kcccdccck.', '.kcdgggdck.',
+    'kccccdcccck', 'kdddddddddk', 'kkkkkkkkkkk'
+  ],
+  bomber: [
+    '......gw...', '.....g.....', '...kkkkk...', '..koooook..', '.kooworook.',
+    '.koorrrrok.', '.korrrrrok.', '..krrrrrk..', '.k.kkkkk.k.', 'k.k.....k.k'
+  ],
+  summoner: [
+    '.....kkk.....', '....kvvvk....', '...kvvvvvk...', '..kvvkkkvvk..', '..kvkuwukvk..',
+    '..kvkkkkkvk..', '.kvvvvvvvvvk.', 'kgkvvuvuvvkgk', 'kwkvvvvvvvkwk', '.k.kvvvvvk.k.',
+    '...kvvdvvk...', '..kvvd.dvvk..', '..kkk...kkk..'
   ],
   warden: [
     'k......k......k', 'kgk...kgk...kgk', 'kogkkkgwgkkkgok', 'kogggooooogggok',
