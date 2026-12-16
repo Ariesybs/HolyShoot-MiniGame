@@ -1,0 +1,11 @@
+{
+  "name": "holyshoot-relay",
+  "private": true,
+  "scripts": {
+    "start": "node index.js",
+    "editor": "node editor.js",
+    "test": "node --test ../test/*.test.js"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": { "ws": "^8.18.0" }
+}

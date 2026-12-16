@@ -1,0 +1,462 @@
+const { UNIT } = require('./core/fixed')
+const { WIDTH, HEIGHT, FLOORS, DOORS, DIRS } = require('./core/dungeon')
+const { nearby, FPS, presets, starter } = require('./core/game')
+const { shotStats } = require('./core/projectiles')
+const { INK, GOLD, ICE, PAPER, TEAM, sprite, box, text, panel, glow, titleScene, floorScene } = require('./art')
+const { cardText, drawDraft } = require('./cards')
+const { drawBook, drawPresets } = require('./cardBook')
+const { drawCardBar } = require('./cardBar')
+const { damageNumbers, shakeOnCrit, practiceHud, placementGrid } = require('./practiceView')
+const rules = require('./config/cardRules')
+
+const muted = '#b8acc9'
+const loot = { chest: '打开宝箱 · 两张强化卡选一张', spring: '泉水 · 全队恢复 2', portal: '进入下一层' }
+const kinds = { start: '营地', vault: '秘藏', fight: '回廊', boss: '守门人' }
+const toPixel = n => Math.round(n / UNIT)
+const X = 56
+const Y = 36
+const pads = { move: [28, 176], aim: [372, 176], dash: [372, 118], use: [372, 63] }
+
+function shadow(c, x, y, size = 7) {
+  box(c, x - size, y - 1, size * 2, 3, '#100f2077')
+  box(c, x - size + 2, y - 2, size * 2 - 4, 5, '#100f2077')
+}
+
+function doors(c, s, room) {
+  room.links.forEach((id, dir) => {
+    if (id < 0) return
+    const target = s.rooms[id]
+    const color = !room.clear ? '#ff6759' : target.kind === 'boss' ? '#ff914c' :
+      target.kind === 'vault' ? GOLD : target.visited ? muted : ICE
+    const [dx, dy] = DIRS[dir]
+    const [x, y] = DOORS[dir]
+    c.save()
+    c.translate(x + dx * 6, y + dy * 6)
+    c.rotate(dir * Math.PI / 2)
+    box(c, -13, -9, 26, 14, INK)
+    box(c, -13, -10, 26, 2, color)
+    for (const i of [-13, 10]) box(c, i, -8, 3, 13, '#8e7182')
+    if (room.clear) {
+      for (let i = 0; i < 5; i++) {
+        box(c, -i - 1, i - 6, 2, 2, color)
+        box(c, i - 1, i - 6, 2, 2, color)
+      }
+    } else {
+      for (let i = -8; i < 10; i += 4) box(c, i, -8, 2, 12, '#875269')
+      box(c, -10, -2, 20, 2, color)
+    }
+    c.restore()
+  })
+}
+
+function map(c, s) {
+  for (const room of s.rooms) {
+    const x = 28 + room.x * 9
+    const y = 65 + room.y * 9
+    for (const dir of [1, 2]) {
+      if (room.links[dir] !== -1) box(c, x, y, dir === 1 ? 9 : 1, dir === 2 ? 9 : 1, '#5c526f')
+    }
+    const color = room.kind === 'boss' ? '#ff735f' : room.kind === 'vault' ? GOLD :
+      room.visited ? '#9695bc' : '#47405b'
+    box(c, x - 3, y - 2, 6, 5, color)
+    if (room.id === s.room) {
+      box(c, x - 3, y - 3, 7, 7, PAPER)
+      box(c, x - 2, y - 2, 5, 5, '#20baa9')
+    }
+  }
+  text(c, '首领', 28, 94, 8, '#ff735f')
+  text(c, '秘藏', 28, 106, 8, GOLD)
+}
+
+function actors(c, s, room, local, t, view, now) {
+  for (const b of room.blocks) {
+    const x = toPixel(b.x) - 9
+    const y = toPixel(b.y) - 11
+    box(c, x - 1, y + 1, 20, 23, '#100f2099')
+    panel(c, x, y, 18, 20, '#493e5c', INK)
+    panel(c, x, y - 2, 18, 16, '#5a516e', '#897592')
+    box(c, x + 3, y + 1, 12, 9, '#403b57')
+    box(c, x + 4, y + 3, 10, 7, '#504864')
+    box(c, x + 2, y + 15, 14, 1, '#765e81')
+  }
+  if (room.clear) {
+    for (const item of room.items) {
+      const x = toPixel(item.x)
+      const y = toPixel(item.y)
+      shadow(c, x, y + 6)
+      glow(c, x, y, 19, item.type === 'spring' ? '#46edd776' : '#ffbd5c80')
+      if (item.type === 'portal') sprite(c, 'gem', x, y + (t % 40 < 20 ? 0 : -2), 2)
+      else sprite(c, item.type, x, y)
+    }
+  }
+  for (const e of room.enemies) {
+    const x = toPixel(e.x)
+    const y = toPixel(e.y)
+    const scale = e.type === 'warden' ? 2 : 1
+    shadow(c, x, y + 6 * scale, 6 * scale)
+    if (e.hp <= 0) {
+      text(c, '···', x, y, 10, muted)
+      continue
+    }
+    if (e.type === 'dummy') sprite(c, 'dummy', x, y - 2, 1, '#cd8650', false, !!e.hit)
+    else sprite(c, e.type, x, y - (t % 30 < 15 ? 1 : 3), scale, null, false, !!e.hit)
+    if (e.slow || e.frozen) {
+      box(c, x - 6 * scale, y + 4 * scale, 12 * scale, 2, '#8ad9ff')
+      if (e.frozen) sprite(c, 'crystal', x, y, scale, '#83ddff')
+    }
+    if (e.burn) sprite(c, 'burn', x - 8 * scale, y - 6 * scale - (t % 16 < 8 ? 1 : 0), 1, '#ff8446')
+    if (e.infect) sprite(c, 'spore', x + 8 * scale, y - 6 * scale, 1, '#a5e760')
+    if (e.stunUntil > s.frame) sprite(c, 'shock', x, y - 4, 1, '#78e5ff')
+    box(c, x - 6 * scale, y - 11 * scale, 12 * scale, 2, INK)
+    box(c, x - 6 * scale, y - 11 * scale, Math.ceil(12 * scale * e.hp / e.maxHp), 1, '#ff6a69')
+  }
+  s.players.forEach((p, i) => {
+    const { x, y } = view.playerPosition(s, i, now)
+    // 整组按屏幕像素对齐，避免精灵内部取整丢掉帧间位移。
+    const scale = view.pixelScale
+    c.save()
+    c.translate(Math.round(x * scale / UNIT) / scale, Math.round(y * scale / UNIT) / scale)
+    shadow(c, 0, 6)
+    if (!p.hp) {
+      text(c, '+', 0, 0, 15, TEAM[i])
+      c.restore()
+      return
+    }
+    if (p.safe && t % 6 < 3) c.globalAlpha = 0.68
+    if (p.dash) {
+      for (let n = 1; n <= 3; n++) {
+        box(c, -toPixel(p.roll.x * n), -toPixel(p.roll.y * n), 4 - n, 4 - n, TEAM[i])
+      }
+    }
+    sprite(c, 'hero', 0, -2, 1, TEAM[i], p.aim.x < 0, !!p.hit)
+    if (p.shield) {
+      c.beginPath()
+      c.strokeStyle = '#82ceff'
+      c.arc(0, -2, 11, 0, 2 * Math.PI)
+      c.stroke()
+    }
+    const ax = toPixel(p.aim.x * 9)
+    const ay = toPixel(p.aim.y * 9)
+    box(c, ax - 3, ay - 3, 6, 6, INK)
+    box(c, ax - 2, ay - 2, 4, 4, GOLD)
+    box(c, ax - 1, ay - 1, 2, 2, PAPER)
+    c.globalAlpha = 1
+    if (local === i) {
+      box(c, -3, -16, 6, 2, ICE)
+      box(c, -1, -14, 2, 2, ICE)
+    } else text(c, `P${i + 1}  ${p.hp}`, 0, -15, 7, TEAM[i])
+    c.restore()
+  })
+  for (const fx of s.traces) {
+    c.save()
+    c.globalAlpha = (fx.until - s.frame) / 4
+    c.beginPath()
+    if (fx.kind === 'splash' || fx.kind === 'blast') {
+      const blast = fx.kind === 'blast'
+      const r = blast ? fx.radius * (1.15 - 0.7 * c.globalAlpha) : rules.splashRadius
+      c.strokeStyle = blast ? GOLD : '#ff874e'
+      c.arc(toPixel(fx.x), toPixel(fx.y), r, 0, 2 * Math.PI)
+      if (blast) {
+        c.fillStyle = '#ff672a55'
+        c.fill()
+        c.lineWidth = 2
+      }
+    } else {
+      c.strokeStyle = fx.kind === 'arc' ? GOLD : fx.kind === 'shock' ? '#78e5ff' :
+        fx.kind === 'infect' ? '#a5e760' : '#ff85be'
+      c.lineWidth = 2
+      c.moveTo(toPixel(fx.x), toPixel(fx.y))
+      if (fx.kind === 'shock') {
+        c.lineTo(toPixel((2 * fx.x + fx.endX) / 3) - 3, toPixel((2 * fx.y + fx.endY) / 3))
+        c.lineTo(toPixel((fx.x + 2 * fx.endX) / 3) + 3, toPixel((fx.y + 2 * fx.endY) / 3))
+      }
+      c.lineTo(toPixel(fx.endX), toPixel(fx.endY))
+    }
+    c.stroke()
+    c.restore()
+  }
+  for (const b of s.shots) {
+    if (b.ray) continue
+    const stats = shotStats(s.deck, b)
+    const color = stats.gravity ? '#a684ff' : stats.splash ? '#ff874e' :
+      stats.freeze ? '#82c6ff' : stats.chain ? GOLD : ICE
+    const pos = view.shotPosition(s, b, now)
+    const scale = view.pixelScale
+    const x = Math.round(pos.x * scale / UNIT) / scale
+    const y = Math.round(pos.y * scale / UNIT) / scale
+    // 只按物理像素取整，避免 box 再取整到逻辑像素。
+    const r = 2 + (b.radius || 0)
+    c.fillStyle = INK
+    c.fillRect(x - r, y - r - 1, r * 2 + 1, r * 2 + 3)
+    c.fillRect(x - r - 1, y - r, r * 2 + 3, r * 2 + 1)
+    c.fillStyle = b.hostile ? '#ff435e' : b.child ? '#cc94ff' : color
+    c.fillRect(x - r, y - r, r * 2 + 1, r * 2 + 1)
+    c.fillStyle = b.hostile ? '#ffce8c' : stats.gravity ? INK : PAPER
+    c.fillRect(x - 1, y - 1, 3, 3)
+  }
+}
+
+function pad(c, pos, r, label, color, stick) {
+  const [x, y] = pos
+  c.fillStyle = '#18182dd9'
+  c.strokeStyle = color
+  c.lineWidth = 1
+  c.beginPath()
+  c.arc(x, y, r, 0, 2 * Math.PI)
+  c.fill()
+  c.stroke()
+  if (stick) {
+    c.fillStyle = color
+    c.beginPath()
+    c.arc(x + stick[0] / 10, y + stick[1] / 10, 9, 0, 2 * Math.PI)
+    c.fill()
+  } else text(c, label, x, y, 10, color, 'center', true)
+}
+
+class Render {
+  constructor() {
+    this.screen = wx.createCanvas()
+    this.cache = wx.createCanvas()
+    this.resize()
+  }
+
+  resize() {
+    const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()
+    const w = info.windowWidth
+    const h = info.windowHeight
+    const safe = info.safeArea
+    const inset = safe ? Math.max(safe.left, w - safe.right) : 0
+    this.scale = Math.min((w - 2 * inset) / 400, h / 224)
+    this.left = (w - this.scale * 400) / 2
+    this.top = (h - this.scale * 224) / 2
+    const ratio = Math.min(info.pixelRatio || 1, 3)
+    this.screen.width = Math.round(w * ratio)
+    this.screen.height = Math.round(h * ratio)
+    this.c = this.screen.getContext('2d')
+    this.pixelScale = this.scale * ratio
+    this.c.scale(this.pixelScale, this.pixelScale)
+    this.c.translate(this.left / this.scale, this.top / this.scale)
+    this.c.imageSmoothingEnabled = false
+    this.margin = Math.ceil(this.left / this.scale)
+    this.key = null
+  }
+
+  position(touch) {
+    return [(touch.clientX - this.left) / this.scale, (touch.clientY - this.top) / this.scale]
+  }
+
+  captureMotion(s, now) {
+    // 按对象跟踪，命中后数组下标会变。提前到帧时从当前显示位置继续。
+    const shots = this.motion ? this.motion.shots : new WeakMap()
+    for (const b of s.shots) shots.set(b, this.shotPosition(s, b, now))
+    this.motion = {
+      room: s.rooms[s.room], time: now, shots, before: s.shots,
+      from: s.players.map((_, i) => this.playerPosition(s, i, now))
+    }
+  }
+
+  motionProgress(s, now) {
+    const m = this.motion
+    if (!m || m.room !== s.rooms[s.room] || s.status !== 'playing') return 1
+    return Math.min(1, Math.max(0, (now - m.time) * FPS / 1000))
+  }
+
+  playerPosition(s, i, now) {
+    const { x, y, hp } = s.players[i]
+    const a = this.motionProgress(s, now)
+    if (!hp || a === 1) return { x, y }
+    const start = this.motion.from[i]
+    return { x: start.x + (x - start.x) * a, y: start.y + (y - start.y) * a }
+  }
+
+  shotPosition(s, b, now) {
+    const { x, y } = b
+    const a = this.motionProgress(s, now)
+    if (a === 1) return { x, y }
+    const start = this.motion.shots.get(b)
+    if (start) return { x: start.x + (x - start.x) * a, y: start.y + (y - start.y) * a }
+    // 玩家弹生成后本帧就会前进；敌弹在推进后才生成，交互帧也可能跳过推进。
+    if (b.hostile || b.child || b.age === 0 || s.shots === this.motion.before) return { x, y }
+    return { x: x - b.vx * (1 - a), y: y - b.vy * (1 - a) }
+  }
+
+  button(id, label, x, y, w, hot = false, h = 25) {
+    const c = this.c
+    this.buttons.push({ id, x, y, w, h })
+    panel(c, x, y + 3, w, h, hot ? '#9b4d34' : '#0b0b17', INK)
+    panel(c, x, y, w, h, hot ? GOLD : '#27243d', hot ? '#ffe79c' : '#68577a')
+    if (hot) box(c, x + 3, y + 1, w - 6, 1, PAPER)
+    text(c, label, x + w / 2, y + h / 2, hot ? 11 : 10, hot ? '#342033' : PAPER, 'center', true)
+  }
+
+  background(room, s) {
+    const c = this.c
+    const key = room || 'title'
+    const m = this.margin
+    if (this.key !== key) {
+      this.cache.width = 400 + 2 * m
+      this.cache.height = 224
+      const layer = this.cache.getContext('2d')
+      layer.save()
+      if (room) {
+        box(layer, 0, 0, this.cache.width, 224, INK)
+        layer.translate(X + m, Y)
+        floorScene(layer, room, s.floor, s.seed)
+      } else titleScene(layer, this.cache.width, m)
+      layer.restore()
+      this.key = key
+    }
+    c.drawImage(this.cache, -m, 0)
+  }
+
+  menu(app, t) {
+    const c = this.c
+    this.background()
+    if (app.page === 'presets') return drawPresets(this, presets.decks, app.presetPage)
+    if (app.page === 'book' || app.page === 'loadout') {
+      return drawBook(this, app.book, t, app.page === 'loadout' ? app.state.deck : null)
+    }
+    for (let i = 0; i < 26; i++) {
+      box(c, 215 + (i * 97 + Math.floor(t / 7)) % 187, 187 - (i * 31 + Math.floor(t / 3)) % 152,
+        1 + i % 2, 2, i % 3 ? GOLD : '#ff6754')
+    }
+    shadow(c, 302, 162, 35)
+    sprite(c, 'hero', 302, 125 + (t % 60 < 30 ? 0 : 1), 5, ICE, true)
+    glow(c, 253, 126, 36, '#ff7232aa')
+    sprite(c, 'gem', 253, 126 + (t % 40 < 20 ? 0 : 2), 2)
+    if (app.page === 'title') {
+      sprite(c, 'gem', 44, 38)
+      text(c, 'H O L Y   S H O O T', 55, 38, 9, GOLD, 'left', true)
+      text(c, '烬火地牢', 39, 70, 37, '#a83e47', 'left', true)
+      text(c, '烬火地牢', 38, 66, 37, PAPER, 'left', true)
+      box(c, 40, 94, 145, 1, '#7b4754')
+      box(c, 40, 94, 38, 1, GOLD)
+      this.button('solo', '单人冒险', 40, 108, 86, true, 28)
+      this.button('practice', '练习场', 132, 108, 54, false, 28)
+      this.button('create', '创建房间', 40, 146, 70)
+      this.button('join', '加入房间', 116, 146, 70)
+      this.button('book', '卡牌图鉴', 40, 180, 70, false, 22)
+      this.button('guide', '操作指南', 116, 180, 70, false, 22)
+      if (starter) text(c, '冒险牌组 · ' + starter.name, 302, 188, 9, ICE)
+      text(c, '1 – 4 人', 185, 38, 8, muted, 'right')
+      return
+    }
+    box(c, -this.margin, 0, 400 + 2 * this.margin, 224, '#0d0d20ad')
+    panel(c, 72, 16, 256, 192, '#1e1c32', '#80607b')
+    if (app.page === 'join') {
+      text(c, '输入房间号', 200, 35, 12, GOLD)
+      text(c, app.code.padEnd(4, '–').split('').join('  '), 200, 61, 18, PAPER)
+      for (let i = 0; i <= 9; i++) this.button(String(i), String(i), 94 + i % 5 * 44,
+        i < 5 ? 81 : 114, 36)
+      this.button('back', '返回', 94, 163, 58)
+      this.button('erase', '退格', 160, 163, 58)
+      this.button('connect', '加入', 226, 163, 80, app.code.length === 4)
+    } else if (app.page === 'guide') {
+      text(c, '操作指南', 200, 36, 14, GOLD)
+      const lines = ['左侧移动，右侧按住自动射击，拖动瞄准。', '电脑：WASD 移动，J 射击，空格闪避。', '靠近门或宝箱，点交互按钮或按 E。',
+        '点击或按 1 / 2 选卡，全队共享强化。', '金色是秘藏，红色是首领。闯过三层获胜。']
+      lines.forEach((line, i) => text(c, line, 200, 65 + i * 19, 10, PAPER))
+      this.button('back', '知道了', 140, 164, 120, true)
+    } else {
+      const lobby = app.page === 'lobby'
+      text(c, lobby ? '组队大厅' : app.page === 'error' ? '联机提示' : '正在连接…', 200, 44, 15, GOLD)
+      if (lobby) {
+        text(c, '房间号   ' + app.code, 200, 81, 20, PAPER, 'center', true)
+        text(c, `P${app.slot + 1}   ·   已加入 ${app.count} / 4 人`, 200, 112, 11, ICE)
+        text(c, app.slot ? '等待房主开始' : '分享房间号，至少两人即可出发', 200, 135, 9, muted)
+      } else text(c, app.message || '请稍候', 200, 102, 10, PAPER)
+      if (lobby && !app.slot && app.count >= 2) {
+        this.button('back', '退出', 103, 160, 85)
+        this.button('start', '全队出发', 200, 160, 97, true)
+      } else this.button('back', '返回', 148, 160, 104)
+    }
+  }
+
+  game(app, t, now) {
+    const c = this.c
+    const s = app.state
+    const room = s.rooms[s.room]
+    const p = s.players[app.slot]
+    c.save()
+    const alpha = this.motionProgress(s, now)
+    if (s.practice && !app.placing && !app.paused && s.practice.floats.length) {
+      box(c, -this.margin, -3, 400 + 2 * this.margin, 230, INK)
+      shakeOnCrit(this, s, alpha)
+    }
+    this.background(room, s)
+    c.translate(X, Y)
+    for (const x of [26, WIDTH - 26]) {
+      for (const y of [-5, HEIGHT + 3]) sprite(c, 'flame', x, y - 4, 1, ICE, t % 16 < 8)
+    }
+    doors(c, s, room)
+    actors(c, s, room, app.slot, t, this, now)
+    if (s.practice) {
+      if (app.placing) placementGrid(c, s)
+      else damageNumbers(c, s, alpha)
+    }
+    c.restore()
+    if (s.draft && !app.paused) return drawDraft(this, app, now)
+    if (s.practice && !app.paused) {
+      practiceHud(this, app)
+      if (!app.placing) {
+        pad(c, pads.move, 22, '移动', muted, app.move && app.move.axis)
+        pad(c, pads.aim, 22, '射击', GOLD, app.aim && app.aim.axis)
+        pad(c, pads.dash, 18, p.cool ? (p.cool / FPS).toFixed(1) : '闪避', p.cool ? muted : ICE)
+      }
+      return
+    }
+    map(c, s)
+    this.buttons.push({ id: 'pause', x: 0, y: 0, w: 38, h: 32 })
+    box(c, 15, 10, 3, 10, muted)
+    box(c, 21, 10, 3, 10, muted)
+    text(c, 'P' + (app.slot + 1), 48, 11, 9, TEAM[app.slot])
+    sprite(c, 'heart', 64, 11)
+    text(c, `${p.hp}/${p.maxHp}`, 72, 11, 10, PAPER, 'left', true)
+    if (p.shield) {
+      sprite(c, 'shield', 111, 11, 1, '#82ceff')
+      text(c, String(p.shield), 120, 11, 9, '#82ceff')
+    }
+    text(c, `第 ${s.floor} / ${FLOORS} 层   ·   ${kinds[room.kind]}`, 200, 11, 10, GOLD, 'center', true)
+    text(c, room.clear ? '已清场' : `剩余 ${room.enemies.length}`, 292, 11, 9, room.clear ? ICE : '#ff876b')
+    pad(c, pads.move, 23, '移动', muted, app.move && app.move.axis)
+    pad(c, pads.aim, 23, '射击', GOLD, app.aim && app.aim.axis)
+    pad(c, pads.dash, 18, p.cool ? (p.cool / 30).toFixed(1) : '闪避', p.cool ? muted : ICE)
+    const item = nearby(s, p)
+    let hint = ''
+    if (item) {
+      const label = { door: '进门', spring: '恢复', portal: s.floor === FLOORS ? '离开' : '下层', chest: '开启' }
+      pad(c, pads.use, 19, label[item.type], GOLD)
+      if (item.type === 'door') hint = '全队前往 · ' + kinds[s.rooms[room.links[item.dir]].kind]
+      else if (item.type === 'portal' && s.floor === FLOORS) hint = '离开地牢'
+      else if (item.type === 'spring' && s.players.every(a => a.hp === a.maxHp)) hint = '全队生命已满'
+      else hint = loot[item.type]
+    } else if (!p.hp) hint = '已倒下 · 等待队友清场复活'
+    else if (s.frame < s.lootUntil) {
+      hint = loot[s.lastLoot] || cardText(s.lastLoot, s.deck.levels[s.lastLoot])
+    } else if (s.deck.slots.length) hint = ''
+    else if (room.clear) hint = room.items.some(i => i.type === 'chest') ? '靠近宝箱 · 开箱选强化卡' :
+      room.kind === 'boss' ? '靠近中央晶石离开' : '靠近发光的门，点击「进门」'
+    else hint = '按住射击自动瞄准 · 拖动手动瞄准'
+    drawCardBar(this, app, hint, item ? GOLD : muted)
+    if (!app.paused && s.status === 'playing') return
+    box(c, 0, 0, 400, 224, '#100f20b8')
+    panel(c, 86, 49, 228, 126, '#1f1d33', '#856386')
+    const ongoing = s.status === 'playing'
+    text(c, ongoing ? (app.net ? '联机对局仍在继续' : '已暂停') :
+      s.status === 'won' ? '突破地牢' : '余烬熄灭', 200, 78, 15, GOLD, 'center', true)
+    text(c, app.net ? '返回大厅会结束全队本局' :
+      `第 ${s.floor} 层   ·   击败 ${s.kills}   ·   种子 ${s.seed}`, 200, 105, 9, muted)
+    this.buttons = []
+    this.button('back', '返回大厅', 106, 127, 87)
+    this.button(ongoing ? 'resume' : s.players.length > 1 ? 'create' : 'solo',
+      ongoing ? '继续' : s.players.length > 1 ? '重新建房' : '再来一局', 207, 127, 87, true)
+  }
+
+  draw(app, t, now = Date.now()) {
+    this.buttons = []
+    if (app.page === 'game') this.game(app, t, now)
+    else this.menu(app, t)
+  }
+}
+
+module.exports = { Render, pads, X, Y }
